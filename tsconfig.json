@@ -1,0 +1,26 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/mixia-history"
+    },
+    {
+      "path": "packages/mixia-core"
+    },
+    {
+      "path": "packages/mixia-config"
+    },
+    {
+      "path": "packages/mixia-fs"
+    },
+    {
+      "path": "packages/mixia-share"
+    },
+    {
+      "path": "packages/mixia-openai"
+    },
+    {
+      "path": "packages/mixia-cli"
+    }
+  ]
+}

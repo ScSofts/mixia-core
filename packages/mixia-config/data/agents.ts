@@ -1,0 +1,54 @@
+import { createWorkerRegistry, inspect, resolvePath, type Skill, type WorkerPreset } from 'mixia-core'
+import { decode } from '../settings/toml.js'
+import { workerSchema } from '../settings/schema.js'
+import { text, folders, valid } from './files.js'
+
+/** Resolve kernel instructions, skill files and worker presets for the selected model. */
+export function loadAgents(
+    paths: { skills: string; workers: string; soul: string; memory: string },
+    model: string,
+    kernelSkills: string[],
+) {
+    const skills = folders(paths.skills).map((id): Skill => {
+        const instructions = text(resolvePath(paths.skills, id + '/SKILL.md')).trim()
+        valid(instructions, 'Missing skill instructions for ' + id)
+        return { id, description: id, instructions, required_abilities: [] }
+    })
+
+    /** Require configured skill IDs to exist in the loaded skill set. */
+    function selected(ids: string[]) {
+        ids.forEach((id) =>
+            valid(
+                skills.some((skill) => skill.id === id),
+                'Unknown skill ' + id,
+            ),
+        )
+        return ids
+    }
+    const workers = folders(paths.workers).map((id): WorkerPreset => {
+        const configFile = resolvePath(paths.workers, id + '/config.toml')
+        const worker = decode(workerSchema, text(configFile), configFile)
+        const name = worker.name ?? id
+        const soul = text(resolvePath(paths.workers, id + '/SOUL.md')).trim()
+        valid(soul, 'Empty SOUL.md for ' + id)
+        return {
+            id,
+            name,
+            description: worker.description ?? name,
+            model: worker.model ?? model,
+            generation: worker.generation ?? {},
+            skills: selected(worker.skills ?? []),
+            system_prompt: soul,
+            supported_abilities: worker.supported_abilities ?? ['*'],
+        }
+    })
+    // Reject conflicts with built-in IDs before the CLI creates storage or acquires its lease.
+    createWorkerRegistry(model, workers)
+    const kernel = {
+        instructions: inspect(paths.soul) ? text(paths.soul).trim() : '',
+        memory: inspect(paths.memory) ? text(paths.memory).trim() : '',
+        skills: selected(kernelSkills),
+    }
+
+    return { workers, kernel, skills }
+}
