@@ -11,6 +11,11 @@ all workspaces, grant abilities and resume saved sessions in this home. Keep the
 streams private. The process opens no network listener. Use a separate `MIXIA_HOME`
 for each trust boundary.
 
+For multi-client access, Web APIs, persistent kernel process supervision and
+`mixia-core` version management, run the separate **`mixia-daemon`** companion
+project as the trusted local stdio client (using `server.heartbeat` for liveness
+checks and `session.resume` for recovery).
+
 ## Messages
 
 Mixia speaks **JSON-RPC 2.0** framed as one UTF-8 JSON message per line (JSON Lines)

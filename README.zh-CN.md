@@ -74,7 +74,7 @@
 - **客户端掌控交互与展示**：服务端不监听任何网络端口，不在 stdout 输出横幅或交互提示，可轻松集成至终端 UI、桌面应用、IDE 插件或自动化编排系统。
 
 ### 6. 多模型适配、Worker 预设与技能扩展
-- **内置与可配置 Worker 预设**：内置 7 种专业角色（`general`、`programmer`、`reviewer`、`researcher`、`video_editor`、`web_designer`、`writer`）及 `common`、`config-global` 模板。可在 `$DATA_DIR/workers/` 与 `$DATA_DIR/skills/` 中覆盖或新增 Worker、模型参数、兼容能力过滤与 `SKILL.md` 技能说明。
+- **精简默认与可扩展 Worker 预设**：默认仅内置 **`common`** 与 **`config-global`** 两个 Worker 预设，保持核心精简中立。用户可按需在 `$DATA_DIR/workers/` 与 `$DATA_DIR/skills/` 中自由定义任意专业角色、独立模型、生成参数、兼容能力过滤与 `SKILL.md` 技能说明。
 - **可插拔模型适配器**：内置 OpenAI Responses API（`openAI`）与 OpenAI 兼容 Chat Completions（`chatCompletions`）适配器，同时暴露简洁的 `Model` / `Executor` 契约用于接入自定义模型或编写无网络依赖的确定性测试。
 
 ---
@@ -82,24 +82,33 @@
 ## 系统架构
 
 ```text
-                        客户端 / 用户（基于 stdio 的 JSON-RPC 2.0）
-                                           │
-                      ┌────────────────────┴────────────────────┐
-                      │                                         │
-                  Kernel A                                  Kernel B
-                      │                                         │
-             ┌────────┴────────┐                       ┌────────┴────────┐
-             │                 │                       │                 │
-         Worker A1         Worker A2               Worker B1         Worker B2
-             │
-       ┌─────┴─────┐
-       │           │
-  Worker A1.1  Worker A1.2
+                       用户应用（Web / 桌面端 / IDE 插件）
+                                        │
+                                    (Web API)
+                                        ▼
+                  ┌──────────────────────────────────────────────┐
+                  │         mixia-daemon（独立配套项目）          │
+                  │  版本管理 · Kernel 进程托管与保活             │
+                  │  Web API 网关 · server.heartbeat 健康监控     │
+                  └──────────────────────┬───────────────────────┘
+                                         │ (基于 stdio 的 JSON-RPC 2.0)
+                                         ▼
+                         ┌───────────────┴───────────────┐
+                         │                               │
+                     Kernel A                        Kernel B
+                         │                               │
+                ┌────────┴────────┐             ┌────────┴────────┐
+                │                 │             │                 │
+            Worker A1         Worker A2     Worker B1         Worker B2
+                │
+          ┌─────┴─────┐
+          │           │
+     Worker A1.1  Worker A1.2
 
 ═════════════════════════════════════ Mixia Runtime ═════════════════════════════════════
 
    系统调用分发器       ·   事件驱动调度器       ·   任务注册表与信箱
-   能力目录            ·   运行时鉴权引擎       ·   上下文压缩与回溯
+   能力目录            ·   运行时鉴权引擎       ·   上下文压缩与 ViewStore
    工作区管理器         ·   独占文件锁管理器     ·   模型路由与事件流
 
 ═════════════════════════════════════════════════════════════════════════════════════════
@@ -107,6 +116,13 @@
        Workspace A                 Workspace B                Global Workspace
     (项目文件, WORKSPACE.md)    (项目文件, WORKSPACE.md)      (全局共享素材与模板)
 ```
+
+### 生态分层：`mixia-core` 与 `mixia-daemon`
+
+Mixia 将无头 Agent 内核与面向网络的服务管理解耦为两个独立项目：
+
+- **`mixia-core`** *（本仓库）* — 无头多 Agent 运行时，仅通过本地 stdio 提供 JSON-RPC 2.0（JSON Lines）接口、不监听任何网络端口。Kernel 及其所有 Worker 协作运行在**同一个 Node.js 进程**内，且**所有任务均可中断**并持久化检查点、历史日志与 `ViewStore`；负责系统调用、权限强制、工作区管理以及（第 9 阶段）Git `worktree` 隔离与单工作区 Docker `node:vm` Ability Server。
+- **`mixia-daemon`** *（独立项目）* — 作为受信任的本地 stdio 守护进程运行在 `mixia-core` 之上，负责管理 `mixia-core` 版本、持续托管 Kernel 进程、**在 Kernel 进程崩溃时自动拉起并通过 `session.resume` 恢复任务**（结合进程退出监听与 `server.heartbeat` 探活），并向上层用户应用（Web 界面、桌面端、IDE 插件与自动化集成）提供 Web API。
 
 ### Monorepo 包结构
 
@@ -256,8 +272,9 @@ Mixia 致力于提供清晰、可审计的信任边界：
 
 - **第 1–5 阶段（核心运行时、系统调用、能力体系、工作区、文件系统与共享传输）**：已完成并通过自动化单元测试。
 - **第 6–7 阶段（模型适配器与无头 JSON-RPC 2.0 服务端）**：已完成 7 个包与 25 个 JSON-RPC 2.0 方法，并通过脚本化模型响应与单元测试验证。
-- **第 8 阶段（持久化、上下文压缩与回溯）**：已实现会话检查点、恢复/删除、确定性压缩与受权限校验的私有回溯。
-- **后续里程碑**：基于真实模型提供商完成多 Worker 网站 MVP 实测、长会话压缩基准评估、可选模型摘要生成以及面向客户端的机器可读 Schema 发布。
+- **第 8 阶段（持久化、上下文压缩与回溯）**：已实现会话检查点、恢复/删除、确定性压缩、持久化工具结果视图（`view-*`）与受权限校验的私有回溯。
+- **第 9 阶段（设计已完成 — Git Worktree、Docker 工作区容器与 `node:vm` 热重载）**：将常规工作区升级为独立 Git 仓库并基于 `git worktree` 实现 `fork`；在每个工作区独立的标准 Docker 容器内通过 Node.js `node:vm` 热重载运行 Ability Server；并在权限变更时基于 Linux 挂载传播（宿主机 `rshared` → 容器 `rslave`）动态重定义容器的数据卷边界（详见 [docs/design/access.md](docs/design/access.md#76-container-runtime-and-dynamic-mount-boundaries)）。
+- **后续里程碑**：基于真实模型提供商完成多 Worker 网站 MVP 实测、推进第 9 阶段 Git/Docker/`node:vm` 落地、长会话压缩基准评估以及面向客户端的机器可读 Schema 发布。
 
 详细阶段状态与验证记录请参阅 [docs/plan.md](docs/plan.md#15-implementation-roadmap)。
 

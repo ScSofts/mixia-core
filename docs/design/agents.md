@@ -4,10 +4,16 @@
 
 ## 1. Vision
 
-Mixia is a headless agent backend inspired by operating system design. It coordinates
+Mixia (`mixia-core`) is a headless agent backend inspired by operating system design. It coordinates
 autonomous agents through a small set of syscalls, hierarchical permissions, shared
 workspaces, and asynchronous task scheduling. Clients own interaction and rendering.
-Mixia supplies structured results, permission requests and runtime events.
+Mixia supplies structured results, permission requests and runtime events over local
+JSON-RPC 2.0 stdio streams.
+
+Network-facing Web APIs, persistent process supervision, and `mixia-core` version
+management live in a separate companion project, **`mixia-daemon`**, which connects to
+`mixia-core` as its trusted local JSON-RPC 2.0 client (monitoring liveness via
+`server.heartbeat`) and bridges user applications (web, desktop, IDE, automation).
 
 Users interact exclusively with kernel agents. Kernels understand user requirements,
 formulate plans, delegate work, validate deliverables, and maintain project knowledge.
@@ -29,47 +35,79 @@ resource ownership, and workspace isolation independently of the model.
 ## 2. System architecture
 
 ```text
-                         User
-                           │
-              ┌────────────┴────────────┐
-              │                         │
-          Kernel A                  Kernel B
-              │                         │
-       ┌──────┴──────┐           ┌──────┴──────┐
-       │             │           │             │
-    Worker A1    Worker A2    Worker B1    Worker B2
-       │
-   ┌───┴────┐
-   │        │
- Worker   Worker
- A1.1     A1.2
+                   User Applications (Web / Desktop / IDE)
+                                     │
+                                 (Web API)
+                                     ▼
+               ┌───────────────────────────────────────────┐
+               │        mixia-daemon (separate project)    │
+               │  Version Manager · Process Supervisor     │
+               │  Web API Gateway · Heartbeat Monitor      │
+               └─────────────────────┬─────────────────────┘
+                                     │ (JSON-RPC 2.0 over stdio)
+                                     ▼
+                       ┌─────────────┴─────────────┐
+                       │                           │
+                   Kernel A                    Kernel B
+                       │                           │
+                ┌──────┴──────┐             ┌──────┴──────┐
+                │             │             │             │
+             Worker A1    Worker A2      Worker B1    Worker B2
+                │
+            ┌───┴────┐
+            │        │
+          Worker   Worker
+          A1.1     A1.2
 
-════════════════ Mixia Runtime ════════════════════
+══════════════ Mixia Host Runtime (Control Plane) ══════════════
 
-  Syscalls       Scheduler       Task Registry
-  Abilities      File Locks      Message Broker
-  Workspaces     Model Router    Event Stream
+  Syscalls       Scheduler         Task Registry & Mailboxes
+  Authorization  File Locks        Context / ViewStore
+  Git Worktrees  Mount Controller  Model Router & Event Stream
 
-══════════════════════════════════════════════════
-
-  Workspace A    Workspace B    Global Workspace
+════════════════════════════════════════════════════════════════
+        │                                  │
+        ▼ (IPC + Linux rslave mounts)      ▼ (IPC + Linux rslave mounts)
+┌───────────────────────────┐      ┌───────────────────────────┐
+│ Docker Container (WS A)   │      │ Docker Container (WS B)   │
+│ Ability Server (node:vm)  │      │ Ability Server (node:vm)  │
+│ /mnt/mixia/workspace (Git)│      │ /mnt/mixia/workspace (Git)│
+│ /mnt/mixia/global (dyn.)  │      │ /mnt/mixia/global (dyn.)  │
+└───────────────────────────┘      └───────────────────────────┘
 ```
 
 | Component | Responsibility |
 |---|---|
+| `mixia-daemon` *(separate project)* | Manages `mixia-core` versions, sustains kernel processes across client disconnects, monitors `server.heartbeat`, and exposes Web APIs for user applications |
 | Kernel agent | User interaction, planning, delegation, and validation |
 | Worker agent | Task execution and recursive delegation |
-| Runtime | Resource management and invariant enforcement |
+| Runtime | Resource management, authorization, and invariant enforcement |
 | Task registry | Task identity, ownership, and state |
 | Scheduler | Task dispatch, concurrency, and cancellation |
-| Syscall dispatcher | Agent orchestration operations |
-| Ability registry | Ability definitions and tool registration |
-| Authorization engine | Permission resolution and enforcement |
-| Workspace manager | Filesystem isolation, forks, and merges |
+| Syscall dispatcher | Agent orchestration and `view-*` / `context-*` operations |
+| Ability registry | Ability definitions, Zod schemas, and hot-reload metadata |
+| Ability Server (Docker) | Per-workspace container running hot-reloadable `node:vm` ability packs |
+| Authorization engine | Permission resolution, enforcement, and mount-ceiling calculation |
+| Mount controller | Dynamic Linux bind mounts (`rshared` → `rslave`) for container data volumes |
+| Workspace manager | Per-workspace Git repositories, `git worktree` forks, and Git merges |
 | Lock manager | File ownership and concurrent access |
 | Message broker | Asynchronous parent-child communication |
 | Model router | Model selection and inference |
 | Event stream | Observable runtime activity |
+
+### 2.1 Process model and crash recovery
+
+Kernels and all of their workers execute inside the **same Node.js `mixia-core` process**
+(sharing the in-process scheduler, task registry, mailboxes, and lock manager), while tool
+execution is isolated inside per-workspace Docker Ability Server containers.
+
+**All tasks are designed to be interruptible**: every inference turn, lock wait, permission
+wait, and tool call honors `AbortSignal`, and state transitions checkpoint atomically with
+persisted private journals (`messages`, `instructions`, and `views`). If a `mixia-core`
+process crashes unexpectedly, **`mixia-daemon`** detects the failure (via process exit or
+`server.heartbeat` timeout), restarts `mixia-core`, and resumes work cleanly through
+`session.resume`—carrying forward saved kernel history and views into a fresh task tree
+without stale in-memory locks or unverified half-applied grants.
 
 ## 3. Agents
 
@@ -110,17 +148,14 @@ type WorkerPreset = {
 
 | Preset | Specialization |
 |---|---|
-| `general` | General reasoning and execution |
-| `programmer` | Software development |
-| `reviewer` | Code and deliverable review |
-| `researcher` | Information collection and analysis |
-| `video_editor` | Video editing and composition |
-| `web_designer` | Website construction |
-| `writer` | Content generation |
+| `common` | General-purpose worker for coordinating subtasks and mixed assignments |
+| `config-global` | Scoped worker for modifying global agent settings in `config.toml` (`config.global`) |
 
-Configured names and stable folder IDs resolve to the same worker. The kernel uses
-the description to select a worker. Its model and generation settings control
-inference. Selecting a preset grants no permissions.
+Mixia supplies only `common` and `config-global` by default. Hosts and users define any
+additional specialized worker presets under `$DATA_DIR/workers/<id>/`. Configured names
+and stable folder IDs resolve to the same worker. The kernel uses the description to
+select a worker. Its model and generation settings control inference. Selecting a preset
+grants no permissions.
 
 ## 4. Task system
 
@@ -219,7 +254,7 @@ govern access independently of ordinary ability packs.
 
 ```ts
 spawn({
-    preset: "programmer",
+    preset: "common",
     prompt: "Implement the navigation component.",
     context: [
         {type: "file", path: "design/navigation.md"}

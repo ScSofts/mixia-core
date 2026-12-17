@@ -42,10 +42,15 @@ and prevent late messages from reviving terminal tasks.
 
 ### 12.1 Scheduling
 
-The asynchronous, event-driven scheduler manages pending tasks, concurrent inference,
-provider limits, worker availability, tool execution, permission requests, lock
+Kernels and all of their workers run cooperatively inside the **same Node.js `mixia-core`
+process**. The asynchronous, event-driven scheduler manages pending tasks, concurrent
+inference, provider limits, worker availability, tool execution, permission requests, lock
 contention, cancellation, and parent notifications. Waiting tasks release inference
 capacity.
+
+Every task is interruptible via `AbortSignal` and persists checkpoints and private
+journals so that if a `mixia-core` process crashes, **`mixia-daemon`** can restart the
+runtime and recover cleanly via `session.resume`.
 
 ### 12.2 Runtime limits
 

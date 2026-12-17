@@ -90,9 +90,10 @@ while respecting permissions and locks.
 ### Phase 6 — Model integration
 
 Connected the OpenAI Responses and compatible Chat Completions adapters to the
-inference loop. Workers start with selected context, one of seven built-in presets
-or a host-defined preset, and selected skills. Scripted responses exercised
-tool selection, review and revision. Live model behavior remains unverified.
+inference loop. Workers start with selected context, one of the default presets
+(`common`, `config-global`) or a host-defined preset, and selected skills. Scripted
+responses exercised tool selection, review and revision. Live model behavior remains
+unverified.
 
 **Acceptance criterion:** A model-driven kernel spawns a model-driven worker, inspects
 its deliverable, and requests a revision.
@@ -116,6 +117,19 @@ locks or in-flight calls. Context trimming preserves the current assignment and 
 older turns. Cost estimates use configured rates. Reports return task metadata,
 deliverables and totals for clients to consume. Core compacts older exchanges
 into bounded extracts with source references. Model-generated summaries remain open.
+
+### Phase 9 — Git Worktrees, Docker Workspace Containers & `node:vm` Hot-Reload (Designed)
+
+Target architecture upgrade documented in [Abilities, workspaces and files](design/access.md)
+and [Agents, tasks and syscalls](design/agents.md):
+
+- Back every regular workspace with an independent Git repository and implement
+  `workspace.fork` via `git worktree` and `workspace.merge` via native Git three-way merges.
+- Run hot-reloadable ability packs inside Node.js `node:vm` contexts hosted by a
+  standard per-workspace Docker container (Ability Server).
+- Dynamically update each container's data volume boundary on permission grants and
+  revocations using Linux mount propagation (`rshared` host staging root → `rslave`
+  container bind mount) without restarting active containers.
 
 ## 16. Verification plan
 
@@ -192,25 +206,28 @@ acceptance criteria. Run the focused unit tests with `yarn test` after implement
 
 These defaults record proposed choices for implementation details left open during design.
 
-| Decision | Initial default |
-|---|---|
-| Language | TypeScript |
-| Package management | Yarn workspaces |
-| Runtime | Node.js |
-| Task identifiers | UUIDv7 |
-| Worker workspace | Parent workspace unless explicitly forked |
-| Kernel coordination | Shared files and independent task trees |
-| Workspace storage | Local filesystem |
-| Initial task registry | In-memory |
-| Global workspace | Persistent singleton per storage environment |
-| Ordinary file locks | Exclusive modification locks with concurrent reads |
-| `WORKSPACE.md` updates | Mutex with optimistic revision checking |
-| Workspace merge | Three-way merge |
-| Worker completion | Structured deliverable submission |
-| Revision handling | Resume the same task |
-| First model provider | OpenAI |
-| First client transport | JSON Lines over standard streams |
-| Legacy code | Preserved on `backup/legacy`, no automatic migration |
+| Decision | Initial default (Phases 1–8) | Target architecture (Phase 9+) |
+|---|---|---|
+| Language | TypeScript | TypeScript |
+| Package management | Yarn workspaces | Yarn workspaces |
+| Runtime | Node.js | Node.js (Host Control Plane + containerized Ability Server) |
+| Task identifiers | UUIDv7 | UUIDv7 |
+| Worker workspace | Parent workspace unless explicitly forked | Parent workspace unless explicitly forked |
+| Kernel coordination | Shared files and independent task trees | Shared files and independent task trees |
+| Workspace storage | Local filesystem | Independent Git repository per regular workspace |
+| Workspace fork | Directory snapshot copy | Linked `git worktree` branch |
+| Workspace merge | File-tree three-way merge | Native Git three-way merge (protecting `WORKSPACE.md`) |
+| Ability execution | In-process trusted packs | Hot-reloadable `node:vm` packs inside a per-workspace Docker container |
+| Container volume boundary | Path & link checks in runtime | Dynamic Linux bind-mount propagation (`rshared` → `rslave`) updated on grant/revoke |
+| Initial task registry | In-memory | In-memory |
+| Global workspace | Persistent singleton per storage environment | Persistent singleton dynamically bind-mounted on grant |
+| Ordinary file locks | Exclusive modification locks with concurrent reads | Exclusive modification locks with concurrent reads |
+| `WORKSPACE.md` updates | Mutex with optimistic revision checking | Mutex with optimistic revision checking |
+| Worker completion | Structured deliverable submission | Structured deliverable submission |
+| Revision handling | Resume the same task | Resume the same task |
+| First model provider | OpenAI | OpenAI |
+| First client transport | JSON-RPC 2.0 over JSON Lines (stdio) | JSON-RPC 2.0 over JSON Lines (stdio) |
+| Legacy code | Preserved on `backup/legacy`, no automatic migration | Preserved on `backup/legacy`, no automatic migration |
 
 ## 18. MVP success definition
 
@@ -255,3 +272,18 @@ before introducing model-generated summaries. Other
 candidate work includes reducing delays during large filesystem operations
 and publishing machine-readable schemas for client integrations.
 Any graphical views belong in a separate client.
+
+### 4. Implement phase 9 (Git + Docker + `node:vm`)
+
+- [ ] Back regular workspaces with independent Git repositories and migrate `fork` / `merge` to `git worktree` and Git three-way merges.
+- [ ] Extract the per-workspace Ability Server container image with `node:vm` pack hot-reload and atomic Zod contract validation.
+- [ ] Implement the Linux `rshared` → `rslave` host mount controller for dynamic data-volume boundary updates on grant/revoke (plus platform fallback for Docker Desktop).
+
+### 5. Companion project: `mixia-daemon` (separate repository)
+
+Keep `mixia-core` strictly headless over local JSON-RPC 2.0 stdio streams, with
+kernels and workers co-located in the same Node.js process and every task
+interruptible. Build `mixia-daemon` as a separate project responsible for managing
+`mixia-core` versions, sustaining long-lived kernel processes (detecting crashes via
+process exit or `server.heartbeat` and recovering via `session.resume`), and exposing
+Web APIs for external user applications.

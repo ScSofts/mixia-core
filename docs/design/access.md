@@ -52,6 +52,25 @@ A tool may require multiple abilities based on its arguments. For example, `fs.w
 resolves its required permission from the destination workspace. Future packs may include
 web, Git, database, browser, image, video, audio, and document operations.
 
+#### Hot-reloadable `node:vm` execution & Ability Server
+
+Ability packs execute inside a dedicated **Ability Server** running in the workspace's
+Docker container (one standard container per active workspace). Within the Ability Server,
+each ability pack is loaded inside a Node.js `node:vm` context so packs can be
+**hot-reloaded at runtime** without restarting the container or interrupting unrelated
+tasks:
+
+- **Atomic reload**: Compile the new module inside a fresh `vm` context and validate its
+  `AbilityPack` contract and Zod schemas before swapping. Validation failures keep the
+  previous pack version active.
+- **In-flight isolation**: Tool executions already in flight finish on their bound
+  revision; subsequent calls route to the newly activated revision.
+- **No silent grant expansion**: Existing tasks retain only the leaf abilities resolved at
+  grant time; newly introduced leaf abilities in a reloaded pack require explicit grants.
+- **Security boundary separation**: `node:vm` provides module lifecycle isolation and
+  hot-reload, **not** an OS security sandbox. OS-level process, filesystem, and network
+  isolation is enforced by the per-workspace Docker container (see [§7.6](#76-container-runtime-and-dynamic-mount-boundaries)).
+
 ### 6.3 Inheritance
 
 Children receive an explicitly selected subset of the parent's effective abilities.
@@ -105,9 +124,14 @@ not automatically restore revoked descendant grants.
 
 ### 7.1 Regular workspaces
 
-A workspace provides an isolated filesystem and shared project knowledge. Multiple
-kernels share ordinary files, `WORKSPACE.md`, and file-lock state. Each owns its
-conversation, to-do list, task tree, and grants independently.
+A regular workspace provides an isolated, **independently Git-versioned** filesystem
+(`workspaces/<workspace-id>/.git`) and shared project knowledge (`WORKSPACE.md`).
+Multiple kernels share ordinary files, Git history, `WORKSPACE.md`, and file-lock state.
+Each kernel owns its conversation, to-do list, task tree, and grants independently.
+
+Each active regular workspace runs a dedicated **standard Docker container** hosting its
+Ability Server, binding the workspace filesystem through host-managed dynamic mount
+boundaries.
 
 ### 7.2 Global workspace
 
@@ -120,37 +144,105 @@ workspaces/
 │   ├── references/
 │   └── libraries/
 ├── workspace-a/
+│   ├── .git/
 │   ├── workspace-config.toml
 │   └── WORKSPACE.md
 └── workspace-b/
+    ├── .git/
     ├── workspace-config.toml
     └── WORKSPACE.md
 ```
 
 Exactly one persistent `global` workspace exists per storage environment. All current
-and future workspaces access the same files. The host maintains its `WORKSPACE.md`.
-It has no kernel. Agents need explicit global abilities.
-Locks apply equally to users and agents. Global access is confined to the reserved
-workspace and grants no general access to the host filesystem.
+and future workspaces access the same files subject to explicit grants. The host
+maintains its `WORKSPACE.md`. It has no kernel and no standalone workspace container;
+authorized workspace containers receive `global` (or authorized subpaths) dynamically
+via host bind mounts. Locks apply equally to users and agents. Global access is confined
+to the reserved workspace and grants no general access to the host filesystem.
 
 ### 7.3 Workspace operations
 
 Expose workspace management through a kernel-controlled interface. Support `create`
-for an isolated workspace, `list` for accessible workspaces, `fork` for snapshots,
-and `merge` for related workspaces. Global content remains independent of forks and merges.
+(initializing an independent Git repository), `list` for accessible workspaces, `fork`
+via `git worktree`, and `merge` via Git three-way merges. Global content remains
+independent of forks and merges.
 
-### 7.4 Fork
+### 7.4 Fork (`git worktree`)
 
-Create a consistent snapshot with a new workspace identifier, copies of ordinary files
-and `WORKSPACE.md`, independent locks, and a recorded common ancestor for merging.
-Exclude running tasks, conversations, active locks, and authority grants.
+Forking a workspace creates a linked **Git worktree** (`git worktree add -b fork/<id>`)
+sharing the source workspace's object database while providing an independent working
+directory, branch, lock set, and container instance:
+
+- **Uncommitted state**: Before adding the worktree, Mixia snapshots any uncommitted
+  working-tree edits onto a checkpoint commit/ref (or materializes them cleanly into the
+  fork worktree) so in-progress work is never silently dropped.
+- **Excluded state**: Running tasks, conversations, active locks, and authority grants
+  are never copied into the fork.
+- **Container & `.git` boundary**: Because a linked worktree's `.git` file points back
+  to the parent repository's `.git/worktrees/<id>` metadata directory, the host runtime
+  owns Git repository administration (`fork`, `merge`, `worktree remove`) and keeps
+  parent `.git` metadata outside the fork container's writable mount boundary.
 
 ### 7.5 Merge
 
-Use a three-way comparison against the common ancestor. Merge independent changes
-automatically and present conflicts to the kernel. Respect destination locks. Changes
-to `WORKSPACE.md` require kernel review and mutex protection. Support ordinary
-directories without requiring Git.
+Merge a forked worktree branch back into its target workspace using **Git's native
+three-way merge**:
+
+- Clean non-conflicting changes merge automatically into the target workspace and record
+  a merge commit.
+- Conflicting edits surface structured conflict details to the kernel for review without
+  silently discarding changes.
+- Destination file locks are checked before applying updates. Changes to `WORKSPACE.md`
+  still require explicit kernel review and mutex protection, and `workspace-config.toml`
+  always retains the destination workspace's host-managed settings.
+- Retired forks can be pruned cleanly via `git worktree remove` once their container stops.
+
+### 7.6 Container runtime and dynamic mount boundaries
+
+Mixia runs **one standard Docker container per active workspace** (including forks) to
+host the workspace's Node.js Ability Server (`node:vm` hot-reloadable packs). Containers
+run unprivileged (non-root UID, dropped Linux capabilities, resource limits, no network by
+default unless explicitly granted).
+
+When effective permissions change for tasks in a workspace, Mixia dynamically redefines
+the container's filesystem visibility **without restarting the container** using Linux
+mount propagation:
+
+```text
+Host (rshared mount root)                     Workspace Container (rslave mount)
+/run/mixia/mounts/<workspace-id>/    ═══▶     /mnt/mixia/
+├── workspace/   (bind ro/rw)                 ├── workspace/
+└── global/      (mounted on demand)          └── global/       (absent until granted)
+```
+
+1. **Mount propagation setup**: The host marks the staging root (`/run/mixia/mounts`)
+   `rshared` (`mount --make-rshared`) and starts each workspace container with a single
+   bind mount (`--mount type=bind,source=/run/mixia/mounts/<id>,target=/mnt/mixia,bind-propagation=rslave`).
+   Propagation is strictly one-way (host → container); the unprivileged container cannot
+   perform mounts or escape its mount namespace.
+2. **Dynamic grant expansion**:
+   - By default, only the workspace working tree is mounted at `/mnt/mixia/workspace`
+     (read-only if no task holds write grants, or `rw` when write grants are active).
+   - When a task in the workspace receives `fs.read.global` or `share.copy.global.workspace`,
+     the host performs `mount --bind -o ro <host-global> /run/mixia/mounts/<id>/global`;
+     `rslave` makes `/mnt/mixia/global` immediately visible inside the running container.
+   - When `fs.write.global` is granted, the host remounts that target read-write
+     (`mount -o remount,bind,rw`).
+3. **Dynamic revocation**: When a permission is revoked and no remaining active task in
+   the workspace holds it, Mixia interrupts affected operations and runs `umount` (or
+   lazy unmount after operation drain) on the host staging path, immediately removing the
+   volume boundary from the container.
+4. **Defense-in-depth granularity**: Because one container may serve multiple concurrent
+   tasks in the same workspace with different grants, the container's active mounts form
+   the **workspace permission ceiling** (the union of active grants in that workspace),
+   while Mixia Core continues enforcing **strict per-task capability checks** before
+   dispatching every tool call.
+5. **Host privileges & platform portability**: Dynamic `mount`/`umount` on native Linux
+   requires `CAP_SYS_ADMIN` on a small privileged host mount helper (never inside the
+   workspace container). On Docker Desktop (Windows WSL2 / macOS VM), mount propagation
+   must execute inside the Docker Linux VM rather than directly over host NTFS/APFS paths,
+   with container recreation or host-mediated transfers as a fallback where dynamic Linux
+   bind propagation is unavailable.
 
 ## 8. WORKSPACE.md
 

@@ -74,7 +74,7 @@ Most multi-agent frameworks treat orchestration, permissions, and context sharin
 - **Client owns presentation**: Mixia opens no network sockets and writes zero banners or prompts to stdout, making it straightforward to wrap in a terminal UI, desktop app, IDE extension, or automation harness.
 
 ### 6. Multi-Model, Preset & Skill Extensibility
-- **Built-in & configurable worker presets**: Ships with 7 built-in specializations (`general`, `programmer`, `reviewer`, `researcher`, `video_editor`, `web_designer`, `writer`) plus bundled `common` and `config-global` templates. Override or add workers and reusable `SKILL.md` modules in `$DATA_DIR` with per-worker models, generation parameters, and compatible ability filters.
+- **Built-in & configurable worker presets**: Supplies only **`common`** and **`config-global`** by default—keeping the base installation minimal and unopinionated. Define any custom specialized workers and reusable `SKILL.md` modules in `$DATA_DIR/workers/` and `$DATA_DIR/skills/` with per-worker models, generation parameters, and compatible ability filters.
 - **Pluggable model adapters**: Includes OpenAI Responses API (`openAI`) and OpenAI-compatible Chat Completions (`chatCompletions`) adapters, plus a clean `Model` / `Executor` contract for custom providers or deterministic scripted testing.
 
 ---
@@ -82,15 +82,24 @@ Most multi-agent frameworks treat orchestration, permissions, and context sharin
 ## Architecture
 
 ```text
-                           Client / User (JSON-RPC 2.0 over stdio)
-                                              │
-                         ┌────────────────────┴────────────────────┐
-                         │                                         │
-                     Kernel A                                  Kernel B
-                         │                                         │
-                ┌────────┴────────┐                       ┌────────┴────────┐
-                │                 │                       │                 │
-            Worker A1         Worker A2               Worker B1         Worker B2
+                      User Applications (Web / Desktop / IDE)
+                                         │
+                                     (Web API)
+                                         ▼
+                  ┌──────────────────────────────────────────────┐
+                  │       mixia-daemon (separate project)        │
+                  │  Version Manager · Process Supervisor        │
+                  │  Web API Gateway · server.heartbeat Monitor  │
+                  └──────────────────────┬───────────────────────┘
+                                         │ (JSON-RPC 2.0 over stdio)
+                                         ▼
+                         ┌───────────────┴───────────────┐
+                         │                               │
+                     Kernel A                        Kernel B
+                         │                               │
+                ┌────────┴────────┐             ┌────────┴────────┐
+                │                 │             │                 │
+            Worker A1         Worker A2     Worker B1         Worker B2
                 │
           ┌─────┴─────┐
           │           │
@@ -99,7 +108,7 @@ Most multi-agent frameworks treat orchestration, permissions, and context sharin
 ═════════════════════════════════════ Mixia Runtime ═════════════════════════════════════
 
    Syscall Dispatcher   ·   Event-Driven Scheduler   ·   Task Registry & Mailboxes
-   Ability Catalog      ·   Authorization Engine     ·   Context Compaction & Recall
+   Ability Catalog      ·   Authorization Engine     ·   Context Compaction & ViewStore
    Workspace Manager    ·   Exclusive File Locks     ·   Model Router & Event Stream
 
 ═════════════════════════════════════════════════════════════════════════════════════════
@@ -107,6 +116,13 @@ Most multi-agent frameworks treat orchestration, permissions, and context sharin
        Workspace A                 Workspace B                Global Workspace
     (files, WORKSPACE.md)       (files, WORKSPACE.md)     (shared assets & templates)
 ```
+
+### Ecosystem: `mixia-core` & `mixia-daemon`
+
+Mixia separates the headless agent kernel from network-facing process management:
+
+- **`mixia-core`** *(this repository)* — Headless multi-agent runtime exposing a local JSON-RPC 2.0 (JSON Lines over stdio) interface with zero network listeners. Kernels and all of their workers run cooperatively inside the **same Node.js process**, and every task is **interruptible** with persisted checkpoints, histories, and `ViewStore` journals. Owns syscalls, authorization, workspaces, and (in Phase 9) Git `worktree` isolation + per-workspace Docker `node:vm` Ability Servers.
+- **`mixia-daemon`** *(separate project)* — Sits above `mixia-core` as its trusted local stdio supervisor to manage `mixia-core` versions, sustain long-lived kernel processes, **recover automatically from kernel process crashes** (detecting exit or `server.heartbeat` timeouts and resuming cleanly via `session.resume`), and expose Web APIs for user applications (web UIs, desktop apps, IDEs, and integrations).
 
 ### Monorepo Packages
 
@@ -256,8 +272,9 @@ Mixia is engineered for explicit, auditable trust boundaries:
 
 - **Phases 1–5 (Core, Syscalls, Abilities, Workspaces, Filesystem & Sharing)**: Implemented and covered by automated unit tests.
 - **Phases 6–7 (Model Adapters & Headless JSON-RPC 2.0 Server)**: Implemented across 7 packages and 25 JSON-RPC 2.0 methods, verified with scripted provider runs and unit tests.
-- **Phase 8 (Persistence, Context Compaction & Recall)**: Checkpoints, session resume/delete, deterministic compaction, and bounded task-scoped recall are implemented.
-- **Next milestones**: Live multi-worker website MVP acceptance with real model providers, long-session compaction benchmarks, optional model-generated summaries, and machine-readable client schemas.
+- **Phase 8 (Persistence, Context Compaction & Recall)**: Checkpoints, session resume/delete, deterministic compaction, persisted tool-result views (`view-*`), and bounded task-scoped recall are implemented.
+- **Phase 9 (Designed — Git Worktrees, Docker Workspace Containers & `node:vm` Hot-Reload)**: Transitioning regular workspaces to independent Git repositories with `git worktree` forks, running hot-reloadable `node:vm` ability packs inside one standard Docker container per workspace, and dynamically updating container data-volume boundaries on permission changes via Linux `rshared` → `rslave` bind-mount propagation (see [docs/design/access.md](docs/design/access.md#76-container-runtime-and-dynamic-mount-boundaries)).
+- **Next milestones**: Live multi-worker website MVP acceptance with real model providers, Phase 9 Git/Docker/`node:vm` implementation, long-session compaction benchmarks, and machine-readable client schemas.
 
 See the full roadmap and verification records in [docs/plan.md](docs/plan.md#15-implementation-roadmap).
 
