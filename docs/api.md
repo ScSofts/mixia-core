@@ -1,4 +1,4 @@
-# Mixia local API v1
+# Mixia local API (JSON-RPC 2.0)
 
 Build with `yarn build`. [Initialize the data directory](configuration.md) once, then
 launch `node packages/mixia-cli/bin.js --path <directory> [workspace]` as a child
@@ -13,67 +13,114 @@ for each trust boundary.
 
 ## Messages
 
-Send one UTF-8 JSON object per line on stdin. Read stdout continuously. Each line
-contains a result, an error or an unsolicited runtime event. Newlines inside strings
-must be escaped. There are no prompts, banners or slash commands.
+Mixia speaks **JSON-RPC 2.0** framed as one UTF-8 JSON message per line (JSON Lines)
+on stdin and stdout. Read stdout continuously. Each line contains a JSON-RPC 2.0
+Response, Batch Response array or unsolicited Notification (`runtime.event`). Newlines
+inside strings must be escaped. There are no prompts, banners or slash commands.
 
-- A request has a unique outstanding `id` (nonempty string or safe integer), a
-  `method` and optional object `params`. The optional version `v` defaults to 1.
-- Results and errors echo the request ID. A method without a return value yields
-  `result: null`. Replies may arrive out of order. Events have no envelope ID.
-- Invalid JSON, unusable IDs and duplicate outstanding IDs produce an error with
-  `id: null`. The connection stays open. Use `error.code` for branching.
-- Zod validates the envelope, method parameters, results and events. Unexpected
-  request fields and incorrect parameter types return `INVALID`. A rejected
-  request does not execute the method. Unsupported versions return `VERSION`.
+- A Request has `"jsonrpc": "2.0"`, a nonempty `method`, optional named `params`
+  object (defaults to `{}`) and an `id` (string, safe integer or `null`).
+- A Notification is a valid Request object without an `id` member. The server executes
+  it and never sends a response (neither result nor error).
+- Batch requests are JSON arrays of Request/Notification objects. An empty array `[]`
+  returns a single `-32600` Invalid Request error. All-notification batches produce no
+  output. Otherwise the server returns one JSON array containing all non-notification
+  responses once they settle.
+- Success responses carry `{"jsonrpc":"2.0","result":...,"id":...}`. Methods without a
+  return payload yield `result: null`. Replies may arrive out of order.
+- Unsolicited runtime events arrive as JSON-RPC 2.0 Notifications with
+  `"method": "runtime.event"` and the validated event object in `params` (no `id`).
+- Error responses carry `{"jsonrpc":"2.0","error":{"code":<int>,"message":"...","data":{"code":"..."}},"id":...}`.
+  Standard integer codes follow JSON-RPC 2.0 (`-32700` parse error, `-32600` invalid
+  request, `-32601` method not found, `-32602` invalid params, `-32603` internal error)
+  and Mixia server errors use `-32000` through `-32010` alongside the symbolic
+  `error.data.code`.
+- Invalid JSON, unusable IDs and duplicate outstanding non-null IDs produce an error
+  with `id: null`. The connection stays open.
+- Zod validates every request envelope, method parameter object, response and event
+  notification. Unexpected request fields and incorrect parameter types are rejected
+  before execution.
 - A failed task has status `failed` and an `error_code`. Private transcripts,
-  prompts, tool inputs and raw task exceptions stay out of reports and events.
+  prompts, tool inputs and raw task exceptions stay out of reports and notifications.
 - Closing stdin cancels active kernels and drains pending requests before exit.
   Keep the connection open through the final task result.
 
+## Error codes
+
+| JSON-RPC `error.code` | `error.data.code` | Meaning |
+|---|---|---|
+| `-32700` | `PARSE_ERROR` | Invalid JSON on stdin |
+| `-32600` | `INVALID_REQUEST` | Malformed JSON-RPC 2.0 envelope, unsupported `jsonrpc` version, invalid `id` or empty batch |
+| `-32601` | `UNKNOWN_METHOD` | Unregistered method name |
+| `-32602` | `INVALID` | Invalid or positional method parameters |
+| `-32603` | `INTERNAL` | Unexpected internal failure |
+| `-32000` | `CONFIG` / `PROVIDER` / other | Generic runtime error |
+| `-32001` | `NOT_FOUND` | Missing task, session, permission request or resource |
+| `-32002` | `DENIED` | Insufficient permission or ownership violation |
+| `-32003` | `CONFLICT` | Optimistic revision conflict |
+| `-32004` | `BUSY` | Session or kernel still active |
+| `-32005` | `LOCKED` | Workspace or file lock held |
+| `-32006` | `LIMIT` | Depth, concurrency, round, budget or context limit reached |
+| `-32007` | `TIMEOUT` | Operation timed out |
+| `-32008` | `CANCELLED` | Operation cancelled |
+| `-32009` | `PATH` | Invalid or restricted path |
+| `-32010` | `DUPLICATE_ID` | Non-null request ID already in use by a pending call (`id: null`) |
+
 ## Example exchange
 
-Send a request to start a fresh kernel. Each example below is one line.
+Check liveness with `server.heartbeat` (each example below is one line):
 
 ```json
-{"v":1,"id":"start","method":"kernel.start","params":{"prompt":"Summarize the project files.","abilities":["fs.read.workspace","fs.list.workspace"]}}
+{"jsonrpc":"2.0","id":"hb-1","method":"server.heartbeat"}
 ```
 
-The server returns the kernel task ID immediately. The examples use shortened IDs.
-
 ```json
-{"v":1,"type":"result","id":"start","result":{"tid":"K","workspace_id":"default"}}
+{"jsonrpc":"2.0","result":{"status":"ok","time":1797321600000,"uptime_ms":125,"active_tasks":0,"pending_permissions":0},"id":"hb-1"}
 ```
 
-Wait for completion using that ID. The server continues processing other requests.
+Send a request to start a fresh kernel. The examples below use shortened IDs.
 
 ```json
-{"id":"finish","method":"task.wait","params":{"tid":"K"}}
+{"jsonrpc":"2.0","id":"start","method":"kernel.start","params":{"prompt":"Summarize the project files.","abilities":["fs.read.workspace","fs.list.workspace"]}}
 ```
 
-An event addressed to `user` signals that the client needs to make a decision.
+The server returns the kernel task ID immediately.
 
 ```json
-{"v":1,"type":"event","event":{"type":"ability_requested","time":1797321600000,"tid":"K","kernel_tid":"K","target":"user","request_id":"R","abilities":["fs.read.global"]}}
+{"jsonrpc":"2.0","result":{"tid":"K","workspace_id":"default"},"id":"start"}
+```
+
+Wait for completion using that ID. The server continues processing other requests,
+including `server.heartbeat` and permission decisions.
+
+```json
+{"jsonrpc":"2.0","id":"finish","method":"task.wait","params":{"tid":"K"}}
+```
+
+A `runtime.event` notification addressed to `user` signals that the client needs to make
+a decision.
+
+```json
+{"jsonrpc":"2.0","method":"runtime.event","params":{"type":"ability_requested","time":1797321600000,"tid":"K","kernel_tid":"K","target":"user","request_id":"R","abilities":["fs.read.global"]}}
 ```
 
 Inspect the reason and exact abilities with `permission.list`. For this example
 the project summary only needs local files, so the client denies the request.
 
 ```json
-{"id":"decision","method":"permission.decide","params":{"request_id":"R","approve":false}}
+{"jsonrpc":"2.0","id":"decision","method":"permission.decide","params":{"request_id":"R","approve":false}}
 ```
 
 A successful decision returns a separate acknowledgment. The original wait remains pending.
 
 ```json
-{"v":1,"type":"result","id":"decision","result":null}
+{"jsonrpc":"2.0","result":null,"id":"decision"}
 ```
 
-Using the same permission request ID again produces a structured error.
+Using the same permission request ID again produces a structured JSON-RPC 2.0 error.
 
 ```json
-{"v":1,"type":"error","id":"retry","error":{"code":"NOT_FOUND","message":"Unknown user request"}}
+{"jsonrpc":"2.0","error":{"code":-32001,"message":"Unknown user request","data":{"code":"NOT_FOUND"}},"id":"retry"}
 ```
 
 ## Methods
@@ -84,6 +131,7 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 
 | Method | Parameters | Result or effect |
 |---|---|---|
+| `server.heartbeat` | — | Operational health snapshot: `status` (`"ok"`), `time`, `uptime_ms`, `active_tasks` and `pending_permissions` |
 | `worker.list` | — | Effective worker presets with `id`, `name`, `description`, `model`, `skills` and `supported_abilities` |
 | `kernel.start` | `prompt`, [`workspace_id`], [`abilities`] | New `tid` and `workspace_id` |
 | `task.list` | [`kernel_tid`] | Tasks known to this process, optionally filtered by kernel |
@@ -108,6 +156,10 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `global.recycle` | `path` | Recycle a global path and return its recovery key |
 | `file.restore` | `key`, `path`, [`workspace_id`] | Restore in the original workspace, including `global` |
 
+`server.heartbeat` returns lightweight operational metadata only and never blocks on
+pending `task.wait` calls, allowing clients to monitor connection liveness, server
+uptime, active task count and pending user approvals at any time.
+
 The worker list includes built-in and configured presets once each. Agents can use
 either the worker name or ID in `spawn.preset`. Task reports keep the stable ID in
 `preset`. See [worker configuration](configuration.md#workers-skills-and-abilities).
@@ -121,9 +173,9 @@ a soft budget for the compressible history. Pinned instructions, assignments and
 the latest exchange may require more space. The response includes estimated
 `before_tokens`, `after_tokens`, `compressed_records` and `created_summaries`.
 Compaction keeps the original records. Clients cannot read conversation content
-through the JSON Lines API.
+through the API.
 
-Deletion returns `BUSY` while any task is active. It also removes the in-memory
+Deletion returns `BUSY` (`-32004`) while any task is active. It also removes the in-memory
 task tree. It leaves workspace files and independent sessions intact, including
 copies of earlier messages already carried forward by `session.resume`.
 The agent tool of the same name requires an explicit `history.delete` grant.

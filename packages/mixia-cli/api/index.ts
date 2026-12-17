@@ -2,6 +2,7 @@ import { runtimeError, type Runtime } from 'mixia-core'
 import { taskMethods } from './tasks.js'
 import { permissionMethods } from './permissions.js'
 import { storageMethods } from './storage.js'
+import { serverMethods } from './server.js'
 
 /** Register the server's methods and provide cleanup for kernels started by this client. */
 export function createApi(runtime: Runtime, initial: string) {
@@ -10,7 +11,12 @@ export function createApi(runtime: Runtime, initial: string) {
         storage.create(initial)
     }
     const tasks = taskMethods(runtime, initial)
-    const methods = { ...tasks.methods, ...permissionMethods(runtime), ...storageMethods(storage, initial) }
+    const methods = {
+        ...serverMethods(runtime),
+        ...tasks.methods,
+        ...permissionMethods(runtime),
+        ...storageMethods(storage, initial),
+    }
 
     /** Resolve only registered method names and pass parameters through the method validator. */
     function dispatch(name: string, params: unknown) {

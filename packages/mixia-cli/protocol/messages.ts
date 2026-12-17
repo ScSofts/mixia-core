@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import {
     argsSchema,
-    check,
     eventSchema,
     nonempty,
     isRuntimeError,
@@ -9,76 +8,194 @@ import {
     validate,
     type RuntimeEvent,
 } from 'mixia-core'
-const requestId = z.union([nonempty, z.int()])
-const idOnly = z.object({ id: requestId })
-const requestSchema = z.strictObject({
-    v: z.literal(1).optional(),
-    id: requestId,
-    method: nonempty,
-    params: argsSchema.default({}),
-})
-const messageSchema = z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('result'), id: requestId, result: z.unknown() }),
-    z.strictObject({
-        type: z.literal('error'),
-        id: requestId.nullable(),
-        error: z.strictObject({ code: nonempty, message: z.string() }),
-    }),
-    z.strictObject({ type: z.literal('event'), event: eventSchema }),
-])
-
-/** Identifies one client request while its asynchronous reply is pending. */
-export type Id = z.infer<typeof requestId>
 
 /**
- * Describes an outgoing result, error or operational event.
- * Replies repeat the client ID. An unidentifiable request has a null error ID.
+ * Defines JSON-RPC 2.0 standard error codes and Mixia server error codes.
+ * Codes -32700 through -32603 follow the JSON-RPC 2.0 specification.
+ * Codes -32000 through -32010 represent domain-specific runtime failures.
  */
-export type Message =
-    | { type: 'result'; id: Id; result: unknown }
-    | { type: 'error'; id: Id | null; error: { code: string; message: string } }
-    | { type: 'event'; event: RuntimeEvent }
+export const RPC_ERRORS = {
+    PARSE_ERROR: -32700,
+    INVALID_REQUEST: -32600,
+    METHOD_NOT_FOUND: -32601,
+    INVALID_PARAMS: -32602,
+    INTERNAL_ERROR: -32603,
+    SERVER_ERROR: -32000,
+    NOT_FOUND: -32001,
+    DENIED: -32002,
+    CONFLICT: -32003,
+    BUSY: -32004,
+    LOCKED: -32005,
+    LIMIT: -32006,
+    TIMEOUT: -32007,
+    CANCELLED: -32008,
+    PATH: -32009,
+    DUPLICATE_ID: -32010,
+} as const
 
-/** Convert failures to client-safe codes and messages without exposing internal diagnostics. */
-export function failure(error: unknown) {
+const runtimeErrorCodes: Record<string, number> = {
+    PARSE_ERROR: RPC_ERRORS.PARSE_ERROR,
+    INVALID_REQUEST: RPC_ERRORS.INVALID_REQUEST,
+    UNKNOWN_METHOD: RPC_ERRORS.METHOD_NOT_FOUND,
+    INVALID: RPC_ERRORS.INVALID_PARAMS,
+    INTERNAL: RPC_ERRORS.INTERNAL_ERROR,
+    NOT_FOUND: RPC_ERRORS.NOT_FOUND,
+    DENIED: RPC_ERRORS.DENIED,
+    CONFLICT: RPC_ERRORS.CONFLICT,
+    BUSY: RPC_ERRORS.BUSY,
+    LOCKED: RPC_ERRORS.LOCKED,
+    LIMIT: RPC_ERRORS.LIMIT,
+    TIMEOUT: RPC_ERRORS.TIMEOUT,
+    CANCELLED: RPC_ERRORS.CANCELLED,
+    PATH: RPC_ERRORS.PATH,
+    DUPLICATE_ID: RPC_ERRORS.DUPLICATE_ID,
+}
+
+const rpcIdSchema = z.union([z.string(), z.int(), z.null()])
+const paramsSchema = z.union([argsSchema, z.array(z.unknown())])
+const requestSchema = z.strictObject({
+    jsonrpc: z.literal('2.0'),
+    id: rpcIdSchema.optional(),
+    method: nonempty,
+    params: paramsSchema.optional(),
+})
+const errorSchema = z.strictObject({
+    code: z.int(),
+    message: z.string(),
+    data: z.strictObject({ code: nonempty }).optional(),
+})
+const definedValue = z.unknown().refine((value) => value !== undefined, 'Result required')
+const resultResponseSchema = z.strictObject({
+    jsonrpc: z.literal('2.0'),
+    result: definedValue,
+    id: rpcIdSchema,
+})
+const errorResponseSchema = z.strictObject({
+    jsonrpc: z.literal('2.0'),
+    error: errorSchema,
+    id: rpcIdSchema,
+})
+const responseSchema = z.union([resultResponseSchema, errorResponseSchema])
+const notificationSchema = z.strictObject({
+    jsonrpc: z.literal('2.0'),
+    method: z.literal('runtime.event'),
+    params: eventSchema,
+})
+const outboundSchema = z.union([responseSchema, notificationSchema, z.array(responseSchema).min(1)])
+
+/** Identifies a JSON-RPC 2.0 request or response envelope (string, safe integer or null). */
+export type RpcId = z.infer<typeof rpcIdSchema>
+
+/** Identifies an active non-null request ID tracked for duplicate-ID protection. */
+export type PendingId = Exclude<RpcId, null>
+
+/**
+ * Describes a JSON-RPC 2.0 error object with Mixia's symbolic failure code in data.
+ * Standard integer codes enable generic JSON-RPC handling while data.code preserves
+ * stable domain branching without exposing internal diagnostics.
+ */
+export interface RpcError {
+    code: number
+    message: string
+    data?: { code: string }
+}
+
+/**
+ * Describes an outgoing JSON-RPC 2.0 success or error response.
+ * Exactly one of result or error is present. Unidentifiable requests carry id: null.
+ */
+export type RpcResponse =
+    { jsonrpc: '2.0'; result: unknown; id: RpcId } | { jsonrpc: '2.0'; error: RpcError; id: RpcId }
+
+/**
+ * Describes an unsolicited server-to-client JSON-RPC 2.0 notification.
+ * Notifications omit id and carry validated operational runtime metadata in params.
+ */
+export interface RpcNotification {
+    jsonrpc: '2.0'
+    method: 'runtime.event'
+    params: RuntimeEvent
+}
+
+/** Describes any validated JSON-RPC 2.0 payload written as one stdout line. */
+export type Outbound = RpcResponse | RpcNotification | RpcResponse[]
+
+/**
+ * Describes a validated incoming JSON-RPC 2.0 request or notification.
+ * When notification is true, no id was provided and the server must not reply.
+ */
+export type ParsedRequest =
+    | { notification: true; method: string; params: Record<string, unknown> | unknown[] }
+    | { notification: false; id: RpcId; method: string; params: Record<string, unknown> | unknown[] }
+
+/** Check whether an unknown value is a non-null, non-array object. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Convert failures to JSON-RPC 2.0 error objects without exposing internal diagnostics. */
+export function failure(error: unknown): RpcError {
     if (isRuntimeError(error)) {
-        return { code: error.code, message: error.message }
+        const code = runtimeErrorCodes[error.code] ?? RPC_ERRORS.SERVER_ERROR
+        return { code, message: error.message, data: { code: error.code } }
     }
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        return { code: 'NOT_FOUND', message: 'Resource not found' }
+        return { code: RPC_ERRORS.NOT_FOUND, message: 'Resource not found', data: { code: 'NOT_FOUND' } }
     }
-    return { code: 'INTERNAL', message: 'Request failed' }
+    return { code: RPC_ERRORS.INTERNAL_ERROR, message: 'Request failed', data: { code: 'INTERNAL' } }
 }
 
-/** Validate a server message and serialize one versioned JSON line. */
-export function encode(message: Message) {
-    return JSON.stringify({ v: 1, ...validate(messageSchema, message, 'message', 'INTERNAL') }) + '\n'
+/** Construct a JSON-RPC 2.0 success response and normalize undefined results to null. */
+export function resultResponse(id: RpcId, result: unknown): RpcResponse {
+    return { jsonrpc: '2.0', result: result ?? null, id }
 }
 
-/** Decode one input line or raise the protocol's parse error. */
+/** Construct a JSON-RPC 2.0 error response for the given identifier and failure. */
+export function errorResponse(id: RpcId, error: unknown): RpcResponse {
+    return { jsonrpc: '2.0', error: failure(error), id }
+}
+
+/** Construct a JSON-RPC 2.0 notification carrying one operational runtime event. */
+export function eventNotification(event: RuntimeEvent): RpcNotification {
+    return { jsonrpc: '2.0', method: 'runtime.event', params: event }
+}
+
+/** Validate an outgoing JSON-RPC 2.0 message or batch and serialize one JSON line. */
+export function encode(message: Outbound) {
+    return JSON.stringify(validate(outboundSchema, message, 'message', 'INTERNAL')) + '\n'
+}
+
+/** Decode one input line or raise a JSON-RPC 2.0 parse error. */
 export function decode(line: string) {
     try {
         return JSON.parse(line) as unknown
     } catch {
-        throw runtimeError('PARSE_ERROR', 'Expected one JSON object per line')
+        throw runtimeError('PARSE_ERROR', 'Parse error')
     }
 }
 
-/** Extract a usable request ID and reject collisions with pending operations. */
-export function identify(input: unknown, pending: ReadonlyMap<Id, unknown>) {
-    const key = validate(idOnly, input, 'request ID').id
-    check(!pending.has(key), 'Request ID already in use', 'DUPLICATE_ID')
-    return key
+/** Extract a valid response ID from a raw input object, falling back to null when unusable. */
+export function inspectId(input: unknown): RpcId {
+    if (!isRecord(input) || !Object.hasOwn(input, 'id')) {
+        return null
+    }
+    const parsed = rpcIdSchema.safeParse(input.id)
+    return parsed.success ? parsed.data : null
 }
 
-/** Check the request envelope and distinguish unsupported protocol versions. */
-export function request(input: unknown) {
+/** Validate a JSON-RPC 2.0 request or notification envelope. */
+export function parseRequest(input: unknown): ParsedRequest {
+    if (!isRecord(input)) {
+        throw runtimeError('INVALID_REQUEST', 'Invalid Request')
+    }
+    const hasId = Object.hasOwn(input, 'id')
     const parsed = requestSchema.safeParse(input)
-    if (parsed.success) {
-        return parsed.data
+    if (!parsed.success) {
+        throw runtimeError('INVALID_REQUEST', 'Invalid Request')
     }
-    if (parsed.error.issues.some((issue) => issue.path[0] === 'v')) {
-        throw runtimeError('VERSION', 'Unsupported API version')
+    const params = parsed.data.params ?? {}
+    if (!hasId) {
+        return { notification: true, method: parsed.data.method, params }
     }
-    throw runtimeError('INVALID', 'Invalid request envelope')
+    return { notification: false, id: parsed.data.id ?? null, method: parsed.data.method, params }
 }
