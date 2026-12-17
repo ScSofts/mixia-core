@@ -166,7 +166,7 @@ test('persisted views reload after RAM cache eviction, honor revocation, isolate
         if (task.rounds === 4) {
             assert.equal(results[0].result.total_matches, 1)
             return call('spawn', {
-                preset: 'general',
+                preset: 'common',
                 prompt: 'try reading parent view',
                 abilities: ['probe.read'],
             })

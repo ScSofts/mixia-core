@@ -3,27 +3,31 @@ import type { WorkerPreset, Skill } from '../contracts.js'
 import { check } from '../common.js'
 import { readFileSync } from 'node:fs'
 
-const specializations = {
-    general: 'Solve general assignments and coordinate subtasks.',
-    programmer: 'Implement maintainable software and verify behavior.',
-    reviewer: 'Review deliverables against requirements. Report concrete findings with evidence.',
-    researcher: 'Collect information and distinguish evidence from assumptions.',
-    video_editor: 'Plan and execute video editing and composition using available tools.',
-    web_designer: 'Design usable responsive websites and accessible interfaces.',
-    writer: 'Write and edit for the requested audience.',
-}
-
-/** Build the standard worker profiles for the selected default model. */
+/** Build the two default worker profiles supplied out of the box (common and config-global). */
 export function presets(model: string): WorkerPreset[] {
-    return Object.entries(specializations).map(([id, description]) => ({
-        id,
-        name: id,
-        description,
-        model,
-        system_prompt: description,
-        skills: [],
-        supported_abilities: ['*'],
-    }))
+    return [
+        {
+            id: 'common',
+            name: 'common',
+            description: 'Coordinate subtasks and handle assignments that span several specialties.',
+            model,
+            system_prompt:
+                'Complete the assigned objective, verify your work and report unresolved issues to your parent.',
+            skills: [],
+            supported_abilities: ['*'],
+        },
+        {
+            id: 'config-global',
+            name: 'config-global',
+            description:
+                'Modify the global agent model, kernel skills and generation settings in config.toml.',
+            model,
+            system_prompt:
+                'Manage global agent settings requested by your parent using config.global.read and config.global.update.',
+            skills: [],
+            supported_abilities: ['config.global'],
+        },
+    ]
 }
 
 /** Exposes delegation metadata to agents and clients without private worker instructions. */

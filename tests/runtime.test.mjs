@@ -15,7 +15,7 @@ test('a worker can submit and be accepted with a single inference slot', async (
                 return { deliverable }
             }
             if (task.rounds === 1) {
-                return { calls: [{ name: 'spawn', args: { preset: 'general', prompt: 'private work' } }] }
+                return { calls: [{ name: 'spawn', args: { preset: 'common', prompt: 'private work' } }] }
             }
             if (task.rounds === 2) {
                 return { calls: [{ name: 'wait', args: { tids: [results[0].result.tid], mode: 'all' } }] }

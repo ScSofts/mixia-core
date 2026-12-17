@@ -70,7 +70,7 @@ test('worker and ability recall stay scoped and honor revoked grants', async (t)
     function parent(task, messages, results) {
         privateId ??= messages.find((m) => m.role === 'user').id
         if (task.rounds === 1) {
-            return call('spawn', { preset: 'general', prompt: 'child', abilities: ['probe'] })
+            return call('spawn', { preset: 'common', prompt: 'child', abilities: ['probe'] })
         }
         if (task.rounds === 2) {
             return call('wait', { tids: [results[0].result.tid], mode: 'all' })
