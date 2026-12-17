@@ -1,0 +1,124 @@
+import { check } from '../common.js'
+import { restoreTurns } from '../context/history.js'
+import { maintenance } from '../ability/maintenance.js'
+import { services } from '../context/services.js'
+import { createContextCalls } from '../syscall/context.js'
+import { terminal } from '../task/state.js'
+
+import { z } from 'zod'
+import { messageSchema, type CompactOptions, turnSchema, validate } from '../schema.js'
+import type { Turn, Message } from '../contracts.js'
+import { createRegistry } from '../task/registry.js'
+import { createStorage } from '../workspace/store.js'
+import { createWorkspaceCalls } from '../syscall/workspaces.js'
+import { createEvents } from '../event/stream.js'
+import { createCatalog } from '../ability/catalog.js'
+import { createAccess } from '../ability/access.js'
+import { createEngine } from './engine.js'
+import { createSessions } from './sessions.js'
+import { createArchive } from './archive.js'
+import { createAgents } from './assignment.js'
+import { resolveOptions, createExecutor, type Options } from './options.js'
+
+/** Expose host settings alongside the runtime factory. */
+export type { Options } from './options.js'
+
+/**
+ * Assemble an independent scheduler, catalog, task registry and workspace store.
+ * Register trusted packs before starting tasks. The returned control interface
+ * manages grants, cancellation, recovery and manual compaction.
+ */
+export function createRuntime(input: Options) {
+    const options = resolveOptions(input)
+    const { limits } = options
+    const events = createEvents()
+    const storage = createStorage(options.directory, events.publish)
+    const archive = options.persist ? createArchive(options.directory, options.historyDirectory) : undefined
+    const catalog = createCatalog()
+
+    const reg = createRegistry(limits, (event) => publish(event), archive)
+    const { tree, session, publish, checkpoint } = createSessions(reg, archive, events.publish)
+    catalog.register(maintenance())
+    const { prepare, infer, compatible, listWorkers, manual } = createAgents(options, catalog, storage, () =>
+        access.requests(),
+    )
+
+    /** Forget an inactive kernel family after persistent deletion succeeds. */
+    function removeHistory(id: string) {
+        validate(z.uuid(), id, 'kernel ID')
+        const family = reg.family(id)
+        check(family.length || archive, 'Unknown session', 'NOT_FOUND')
+        check(family.every(terminal), 'Session still active', 'BUSY')
+        archive?.remove(id)
+        reg.forget(id)
+    }
+    const access = createAccess(
+        reg,
+        catalog,
+        limits,
+        events.publish,
+        compatible,
+        services(options.context, manual, removeHistory),
+    )
+    const { call, fork } = createWorkspaceCalls(storage, access.call)
+    const engine = createEngine(reg, limits, publish, createExecutor(options), {
+        prepare: prepare(access, fork),
+        infer,
+        call: createContextCalls(options, manual, call),
+        /** Release every lock owned by a finishing task. */
+        release: (s) => storage.locks.release(s.task.tid),
+    })
+
+    /** Start a fresh kernel and return its ID. Restored history conveys no grants. */
+    function start(
+        workspace: string,
+        prompt: string,
+        abilities: string[] = [],
+        history: readonly (Turn | Message)[] = [],
+        through = 0,
+    ) {
+        const prior = restoreTurns(validate(z.union([turnSchema, messageSchema]).array(), history, 'history'))
+        const state = engine.spawn(
+            { preset: 'kernel', prompt, abilities },
+            workspace,
+            undefined,
+            prior,
+            validate(z.int().min(0).max(prior.length), through, 'history boundary'),
+        )
+        return state.task.tid
+    }
+
+    return {
+        start,
+        /** Recompute a live task's context and persist an updated kernel boundary. */
+        compact: (tid: string, input?: CompactOptions) => {
+            const state = reg.get(tid)
+            const result = manual(state, input)
+            if (!state.task.parent_tid) {
+                checkpoint(tid)
+            }
+            return result
+        },
+        removeHistory,
+        listWorkers,
+        tree,
+        session,
+        storage,
+        catalog,
+        archive,
+        stream: events.stream,
+        wait: engine.wait,
+        /** Abort a task and wait for descendant cleanup. */
+        cancel: (id: string) => engine.stop(reg.get(id)),
+        /** Propagate missing authority along the validated parent path. */
+        grant: (id: string, grants: string[]) => access.change(reg.get(id), grants, true),
+        /** Remove grants from the entire subtree and interrupt affected operations. */
+        revoke: (id: string, grants: string[]) => access.change(reg.get(id), grants, false),
+        requests: access.requests,
+        /** Resolve a pending permission request with a validated boolean. */
+        decide: (id: string, approve: boolean) => access.decide(id, approve),
+    }
+}
+
+/** Owns a single runtime's host controls. Keep private snapshots within the trusted host. */
+export type Runtime = ReturnType<typeof createRuntime>

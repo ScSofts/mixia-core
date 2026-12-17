@@ -1,0 +1,78 @@
+import type { Storage } from '../workspace/store.js'
+import { check, string } from '../common.js'
+import { knowledge } from '../workspace/paths.js'
+import { readChunk } from '../workspace/content.js'
+import { kernelTools, protocol } from '../model/protocol.js'
+import { validate, textEditSchema } from '../schema.js'
+import type { Call } from '../runtime/dispatch.js'
+
+/** Route workspace operations while tracking forks by owning kernel ID. */
+export function createWorkspaceCalls(storage: Storage, fallback: Call) {
+    const forks = new Map<string, Set<string>>()
+
+    /** Remember a fork so only its creating kernel can review or merge it. */
+    function track(kernel: string, id: string) {
+        if (!forks.has(kernel)) {
+            forks.set(kernel, new Set())
+        }
+        forks.get(kernel)!.add(id)
+        return id
+    }
+
+    /** Copy the selected workspace and record the new owner. */
+    const fork = (tid: string, workspace: string, id: string) => track(tid, storage.fork(workspace, id))
+
+    /** Verify that a kernel owns the referenced fork and return its validated ID. */
+    function ownedFork(tid: string, value: unknown) {
+        const id = string(value)
+        check(forks.get(tid)?.has(id), 'Expected a fork owned by this kernel')
+        return id
+    }
+
+    /** Handle knowledge reads, enforce kernel-only operations and forward other calls. */
+    const call: Call = (s, name, a) => {
+        const { workspace_id: workspace, tid, parent_tid } = s.task
+        if (name === 'knowledge-read') {
+            return readChunk(storage.file(workspace, knowledge), a.offset)
+        }
+        if (protocol.some((t) => t.name === name) && !name.startsWith('ability-')) {
+            throw new Error('Use structured response for ' + name)
+        }
+
+        if (!kernelTools.some((t) => t.name === name)) {
+            return fallback(s, name, a)
+        }
+        check(!parent_tid, 'Kernel only', 'DENIED')
+        switch (name) {
+            case 'todos':
+                return structuredClone(s.todos)
+            case 'knowledge-update': {
+                const edit = validate(textEditSchema, a, name)
+                return storage.update(workspace, edit.revision, edit.content, edit)
+            }
+            case 'workspace-create':
+                return storage.create(string(a.id))
+            case 'workspace-list':
+                return storage.list()
+            case 'workspace-fork':
+                return fork(tid, workspace, string(a.id))
+            case 'fork-knowledge':
+                return readChunk(storage.file(ownedFork(tid, a.id), knowledge), a.offset)
+            case 'workspace-merge':
+                return storage.merge(
+                    ownedFork(tid, a.id),
+                    workspace,
+                    tid,
+                    a.source
+                        ? {
+                              source: string(a.source),
+                              destination: string(a.destination),
+                          }
+                        : undefined,
+                )
+        }
+
+        throw new Error('Unknown kernel tool ' + name)
+    }
+    return { call, fork }
+}

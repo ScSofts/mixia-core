@@ -1,0 +1,4 @@
+name = "common"
+description = "Coordinate subtasks and handle assignments that span several specialties."
+skills = []
+supported_abilities = ["*"]

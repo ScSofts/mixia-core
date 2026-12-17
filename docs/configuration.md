@@ -1,0 +1,173 @@
+# Data directory and configuration
+
+Build the Yarn workspaces before using the local `mixia` command. In a checkout,
+`node packages/mixia-cli/bin.js` runs the same entry point.
+
+```powershell
+$DATA_DIR = Join-Path $PWD ".mixia"
+mixia --init --path $DATA_DIR
+mixia --path $DATA_DIR
+```
+
+`--path` (or `-p`) selects a directory. Relative paths resolve from the current
+working directory. When omitted, Mixia uses `MIXIA_HOME` and then `.mixia`.
+An optional positional workspace overrides the startup workspace, for example
+`mixia --path $DATA_DIR website`.
+
+Initialization installs [the bundled template](../packages/mixia-config/template)
+and exits. It fills missing files and preserves existing ones. Normal startup
+requires a root `config.toml`. If missing, Mixia exits with status 1, writes the
+initialization command to stderr and leaves the directory unchanged. Server
+stdout carries only [JSON Lines messages](api.md).
+
+## Layout
+
+```text
+$DATA_DIR/
+├── config.toml
+├── memory.md
+├── history/              private task journals, created when persistence is enabled
+├── SOUL.md
+├── workers/
+│   ├── common/          config.toml, SOUL.md
+│   └── config-global/   config.toml, SOUL.md
+├── skills/
+│   └── skill-creator/   SKILL.md
+├── abilities/
+│   ├── fs/              index.ts, fs.ts
+│   ├── config/          index.ts, workspace-config.ts, global-config.ts
+│   ├── script/          python.ts, nodejs.ts
+│   └── shell/           index.ts, shell.ts
+└── workspaces/
+    ├── global/             WORKSPACE.md
+    └── <workspace-id>/     WORKSPACE.md, workspace-config.toml
+```
+
+Keep the data directory private. The server holds `.cli.pid` at the root while
+running. Runtime metadata and plaintext session checkpoints live under
+`workspaces/.runtime/`. The server discovers regular workspace directories on
+startup. Older flat storage layouts are left in place. Back up existing data before
+moving regular workspaces, `global` and their matching `.runtime` into `workspaces/`.
+
+## Global settings
+
+Edit `config.toml` and restart the server. Mixia uses `smol-toml` to decode the files
+and Zod to validate global, worker and workspace settings. Unknown settings, invalid
+TOML and references to missing skills cause startup errors.
+
+```toml
+workspace = "default"
+model = "gpt-4.1-mini"
+persist = true
+skills = []
+
+[limits]
+depth = 8
+concurrency = 8
+perModel = 4
+active = 64
+rounds = 100
+toolMs = 60000
+lockMs = 30000
+contextChars = 100000
+```
+
+- `workspace` selects the initial workspace. If the key is absent, the fallback
+  is `default`. Initialization creates only the global workspace. The server creates
+  the selected regular workspace at startup if needed.
+- `MIXIA_MODEL` overrides the global `model`. A worker or workspace can select a
+  more specific model on the same provider.
+- Set top-level `chat_endpoint` or `MIXIA_CHAT_ENDPOINT` to a complete HTTP(S)
+  Chat Completions URL. The environment takes precedence. The CLI uses
+  `MIXIA_CHAT_KEY` for that endpoint and `OPENAI_API_KEY` for OpenAI Responses.
+  Keep credentials out of TOML and prompts.
+- `persist = false` keeps new histories in memory and disables session checkpoints. Workspaces remain on disk.
+- `limits` accepts the [core limit names](../packages/mixia-core/contracts/agent.ts).
+  Optional `tokens` and `cost` cap reported usage across a kernel tree. Set
+  `MIXIA_INPUT_PRICE` and `MIXIA_OUTPUT_PRICE` per million tokens to track cost.
+- `generation` passes numeric `temperature`, `top_p`, `max_output_tokens` or
+  `max_completion_tokens` to the provider. Only set fields your provider supports.
+
+Root `SOUL.md` supplies kernel instructions. Root `memory.md` supplies shared
+kernel context across workspaces. Both go to the configured kernel model.
+Workers receive their own instructions and explicitly selected context.
+
+## Context and retention
+
+With persistence enabled, back up `history/` and `workspaces/.runtime/` together.
+Task messages and versioned instructions are private plaintext JSON Lines files.
+There is no automatic expiry. Use `history.delete` to remove an inactive session.
+
+The optional `[context]` table accepts `window` and `reserve` in tokens. Reserve
+defaults to zero. Leave both unset to retain the character budget in
+`limits.contextChars`. Optional `recent` sets the preferred minimum number of
+recent tokens for automatic compaction, subject to the available space.
+
+- Under `[context.compression]`, `enabled` controls automatic compaction. The
+  default `trigger` is 0.85 and `target` is 0.57 of the available history budget.
+  Both must be between zero and one, with the target below the trigger.
+  `segment_size` and `summary_size` default to 8192 and 1024 tokens. The
+  default `max_levels` is two.
+- Under `[context.retrieval]`, `enabled` controls recall, `max_requests` defaults
+  to eight per inference round and `max_tokens` defaults to 4096 for a read.
+- The CLI estimates tokens. Embedded hosts can inject `countTokens(model, text)`.
+  See [context compression](design/compression.md) for the budgeting rules.
+
+## Workers, skills and abilities
+
+Each `workers/<id>/` adds a preset or overrides a built-in preset with the same ID.
+Supply a nonempty `SOUL.md` and a `config.toml`. The folder ID remains stable in
+task records. The kernel can select the worker by its configured name or folder ID.
+
+| Worker setting | Meaning | Default when omitted |
+|---|---|---|
+| `name` | Unique name used for delegation | Folder ID |
+| `description` | What the worker does and when to select it | Resolved name |
+| `model` | Model identifier on the configured provider | Global model, including the environment override |
+| `skills` | Array of skill IDs to load | Empty array |
+| `supported_abilities` | Array of compatible abilities or pack names | `["*"]` |
+| `[generation]` | Numeric generation settings for this worker | Inherit each omitted key from global settings |
+
+Use ASCII letters, digits, underscores and hyphens for worker names and IDs.
+Start with a letter or digit. Matching is case-sensitive. The name `kernel` is
+reserved. A name may equal its own folder ID, but cannot match another worker's
+name or ID. Conflicts fail at startup. Use `worker.list` to inspect resolved
+metadata after restarting. Worker instructions and skill contents stay private.
+
+Each skill ID refers to `skills/<id>/SKILL.md`. The global skills array selects
+kernel skills. Each worker selects its own. A preset's `supported_abilities` limits
+what can be delegated. The default `["*"]` permits compatibility with any pack.
+Workers start with only the grants their parent explicitly delegates.
+
+The CLI registers the built-in filesystem, sharing, verification and global
+configuration packs explicitly. The TypeScript files in `abilities/` are starter
+sources for trusted host extensions. The server never imports code from the data
+directory. Script execution and shell access are disabled.
+
+### Modifying global agent settings
+
+The bundled worker folders are `common` and `config-global`. Use `common` for
+general tasks. Delegate changes to the root `config.toml` to `config-global`.
+The runtime checks the canonical worker ID and grants for each operation.
+
+- `config.global.read` returns the saved model, kernel skill IDs, generation
+  settings and revision. It omits provider connection details and host settings.
+- `config.global.update` requires both read and update grants. It checks the
+  revision, validates the changes and writes the file atomically. Skill IDs
+  replace the list. Generation fields merge into existing settings.
+
+The default kernel grants exclude these operations. A client can approve an
+explicit request or delegate `config.global` to authorize both. Changes take effect
+after restart. Environment and workspace overrides still apply. Saving serializes
+the TOML again, so formatting and inline comments can change. Provider endpoints,
+runtime limits, credentials and workspace selection remain host-controlled.
+
+## Workspace settings
+
+Each regular workspace has a shared `WORKSPACE.md` and a host-managed
+`workspace-config.toml`. Its optional `model` selects the kernel model on the
+next kernel start. Leave the file empty to inherit the global model. Workspace
+settings are readable with file access, so keep secrets elsewhere. Ordinary
+file tools cannot replace these settings. Forks copy them and merges keep the
+destination's settings. The reserved `global` workspace has a shared document
+and hosts no kernel.

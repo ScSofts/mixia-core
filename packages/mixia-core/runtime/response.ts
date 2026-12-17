@@ -1,0 +1,64 @@
+import type { Message, Response } from '../contracts.js'
+import type { Action } from '../message/model.js'
+import { check } from '../common.js'
+import { terminal, type Registry, type State } from '../task/registry.js'
+import type { createTaskCalls } from '../syscall/tasks.js'
+import { failure, feedback } from './feedback.js'
+import { createDispatcher, type Call } from './dispatch.js'
+
+/** Pairs a model decision with the recorded assistant message and its individual call IDs. */
+type Reply = Omit<Response, 'calls'> & { message: Message; calls: Action[] }
+type TaskCalls = ReturnType<typeof createTaskCalls>
+
+/** Choose an explicit deliverable or turn a kernel's closing text into a report. */
+function submission(s: State, response: Reply) {
+    if (response.deliverable) {
+        return response.deliverable
+    }
+    if (s.task.parent_tid || !response.content) {
+        return
+    }
+    return { summary: response.content, artifacts: [], verification: [], remaining_issues: [] }
+}
+
+/** Handle child review, tool dispatch and final submission for a model decision. */
+export function createHandler(reg: Registry, sys: TaskCalls, call: Call, release: (s: State) => void) {
+    const dispatch = createDispatcher(reg, sys, call)
+
+    /** Return true only once the task can release resources and exit inference. */
+    async function apply(s: State, response: Reply) {
+        if (response.accept) {
+            sys.accept(s, response.accept)
+            feedback(s, { accepted: response.accept })
+        }
+        if (response.calls?.length) {
+            await dispatch(s, response.message, response.calls)
+            return false
+        }
+        if (s.inbox.length) {
+            return false
+        }
+        const deliverable = submission(s, response)
+        if (!deliverable && response.accept?.length) {
+            return false
+        }
+        check(deliverable, 'Submit a structured deliverable')
+        check(reg.children(s).every(terminal), 'Resolve all children before completion')
+        s.task.deliverable = deliverable
+        release(s)
+        reg.transition(s, s.task.parent_tid ? 'submitted' : 'accepted')
+        return true
+    }
+
+    /** Turn recoverable decision errors into feedback while propagating cancellation. */
+    return async (s: State, response: Reply) => {
+        try {
+            return await apply(s, response)
+        } catch (error) {
+            s.controller.signal.throwIfAborted()
+            const reason = failure(error)
+            feedback(s, { code: reason.code, error: reason.message })
+            return false
+        }
+    }
+}

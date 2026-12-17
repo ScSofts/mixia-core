@@ -1,0 +1,104 @@
+# Context, scheduling and models
+
+[Implementation plan](../plan.md)
+
+## 11. Context and communication
+
+### 11.1 Context isolation
+
+Each agent owns an independent context window. Assemble a worker's initial context
+in this order:
+
+1. Runtime instructions.
+2. Worker preset instructions.
+3. Selected skills.
+4. Task identity and parent information.
+5. Available abilities and syscalls.
+6. Explicitly supplied context.
+7. Assigned task prompt.
+
+Never automatically inherit the parent's complete conversation.
+
+### 11.2 Context items
+
+```ts
+type ContextItem =
+    | {type: "text"; content: string}
+    | {type: "file"; path: string}
+    | {type: "artifact"; id: string};
+```
+
+File and artifact references remain subject to authorization. A parent can supply
+relevant excerpts directly as text.
+
+### 11.3 Message delivery
+
+Each task has an ordered mailbox. Messages include sender and recipient identifiers,
+content, a message identifier, and a delivery timestamp. Incorporate messages at safe
+inference boundaries and wake waiting recipients immediately. Preserve mailbox order
+and prevent late messages from reviving terminal tasks.
+
+## 12. Scheduling and runtime
+
+### 12.1 Scheduling
+
+The asynchronous, event-driven scheduler manages pending tasks, concurrent inference,
+provider limits, worker availability, tool execution, permission requests, lock
+contention, cancellation, and parent notifications. Waiting tasks release inference
+capacity.
+
+### 12.2 Runtime limits
+
+The host configures maximum task depth, concurrent workers, active tasks per kernel,
+inference rounds per task, token or monetary budgets, tool duration, and lock wait
+duration. Children inherit applicable resource constraints.
+
+### 12.3 Runtime events
+
+Expose an asynchronous event stream for interfaces and observability. Publish
+operational information and deliverables while preserving private model context.
+
+```text
+task_created       task_started       task_waiting
+task_submitted     task_accepted      task_cancelled     task_failed
+message_sent       message_received
+ability_requested  ability_granted    ability_denied     ability_revoked
+tool_started       tool_completed     tool_failed
+lock_acquired      lock_released
+workspace_forked   workspace_merged   workspace_conflict
+```
+
+## 13. Model and skill abstraction
+
+### Model
+
+Each inference request receives messages, available tool definitions, generation
+configuration, and a cancellation signal. The model returns an assistant response
+and structured tool-call intentions. The runtime controls execution, permissions,
+scheduling, and subsequent inference. Isolate provider SDK types inside adapters.
+
+### Skill
+
+```ts
+type Skill = {
+    id: string;
+    description: string;
+    instructions: string;
+    required_abilities: ReadonlyArray<string>;
+};
+```
+
+Skills provide specialized knowledge and procedural instructions. Declaring required
+abilities never grants them automatically.
+
+| Concept | Meaning |
+|---|---|
+| Model | Reasoning capability |
+| Skill | Specialized knowledge |
+| Ability | Authorized operation |
+| Tool | Executable operation |
+| Preset | Worker configuration |
+| Task | Assigned objective |
+| Context | Relevant information |
+| Workspace | Shared filesystem environment |
+| Syscall | Runtime orchestration primitive |

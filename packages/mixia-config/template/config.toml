@@ -1,0 +1,33 @@
+# Provider credentials come from the environment.
+workspace = "default"
+model = "gpt-4.1-mini"
+persist = true
+skills = []
+
+[limits]
+depth = 8
+concurrency = 8
+perModel = 4
+active = 64
+rounds = 100
+toolMs = 60000
+lockMs = 30000
+contextChars = 100000
+
+[context]
+# Set window and reserve together to use token budgeting instead of contextChars.
+# window = 131072
+# reserve = 16384
+
+[context.compression]
+enabled = true
+trigger = 0.85
+target = 0.57
+segment_size = 8192
+summary_size = 1024
+max_levels = 2
+
+[context.retrieval]
+enabled = true
+max_tokens = 4096
+max_requests = 8

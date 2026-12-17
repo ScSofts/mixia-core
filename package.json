@@ -1,0 +1,28 @@
+{
+  "name": "mixia",
+  "private": true,
+  "packageManager": "yarn@1.22.22",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --pretty false",
+    "start": "tsc -b && node packages/mixia-cli/dist/index.js",
+    "lint": "eslint . --max-warnings 0",
+    "format": "eslint . --fix --max-warnings 0 && prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "yarn build && node --test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "22.18.0",
+    "eslint": "^10.0.0",
+    "prettier": "^3.6.2",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.48.0"
+  }
+}
