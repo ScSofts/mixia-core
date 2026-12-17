@@ -110,6 +110,13 @@ recent tokens for automatic compaction, subject to the available space.
   default `max_levels` is two.
 - Under `[context.retrieval]`, `enabled` controls recall, `max_requests` defaults
   to eight per inference round and `max_tokens` defaults to 4096 for a read.
+- Under `[context.view]`, `max_bytes` (default `8192`) and `max_lines` (default
+  `300`) cap inline tool results, `view-*` replies, chunked reads and text writes.
+  `max_store_bytes` (default `16777216`) bounds the per-task in-memory view cache,
+  while `max_file_bytes` (default `2097152`) caps full UTF-8 reads before view
+  limiting. When persistence is enabled, full tool-result views persist in
+  `history/<kernel-tid>/<tid>.views.jsonl` and are reloaded on demand or carried
+  forward on `session.resume`.
 - The CLI estimates tokens. Embedded hosts can inject `countTokens(model, text)`.
   See [context compression](design/compression.md) for the budgeting rules.
 

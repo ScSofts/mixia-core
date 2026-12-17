@@ -1,4 +1,4 @@
-import { assignmentSchema, validate } from '../schema.js'
+import { assignmentSchema, validate, viewDefaults, type ViewPolicy, type ViewRecord } from '../schema.js'
 import { errorText, isRuntimeError } from '../common.js'
 import type { Assignment, Executor, Limits, MessageList } from '../contracts.js'
 import type { Publish } from '../event/stream.js'
@@ -31,6 +31,7 @@ export function createEngine(
     publish: Publish,
     execute: Executor,
     hooks: Hooks,
+    viewPolicy: ViewPolicy = viewDefaults,
 ) {
     const infer = createInference(reg, limits, publish, execute, hooks.infer)
 
@@ -38,10 +39,17 @@ export function createEngine(
     const stopChildren = (state: State) => reg.children(state).map(stop)
 
     /** Validate capacity and assignment before registering and queuing work. */
-    function spawn(input: Assignment, workspace: string, p?: State, prior: MessageList = [], through = 0) {
+    function spawn(
+        input: Assignment,
+        workspace: string,
+        p?: State,
+        prior: MessageList = [],
+        through = 0,
+        priorViews: readonly ViewRecord[] = [],
+    ) {
         reg.capacity(p)
         const init = hooks.prepare(validate(assignmentSchema, input, 'assignment'), workspace, p)
-        const child = reg.add(init.input, init.workspace, init.model, prior, init.history, p)
+        const child = reg.add(init.input, init.workspace, init.model, prior, init.history, p, priorViews)
         child.history.state.through = through
         start(child)
         return child
@@ -84,7 +92,7 @@ export function createEngine(
         })
     }
 
-    const handle = createHandler(reg, sys, hooks.call, hooks.release)
+    const handle = createHandler(reg, sys, hooks.call, hooks.release, viewPolicy)
 
     /** Alternate inference and response handling until completion or cancellation. */
     async function run(s: State) {

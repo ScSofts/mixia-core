@@ -3,6 +3,10 @@ import {
     readContextSchema,
     searchContextSchema,
     compactOptionsSchema,
+    listViewSchema,
+    readViewSchema,
+    searchViewSchema,
+    matchViewSchema,
 } from '../schema/context.js'
 import { z } from 'zod'
 import {
@@ -49,6 +53,22 @@ export const protocol = [
     tool('context-read', 'Read historical data by message_id. Continue at next offset.', readContextSchema),
     tool('context-search', 'Search your own historical messages for literal text.', searchContextSchema),
     tool('context-compact', 'Compact older exchanges while retaining originals.', compactOptionsSchema),
+    tool('view-list', 'List stored tool call outputs available in this task by call_id.', listViewSchema),
+    tool(
+        'view-read',
+        'Seek by 1-based line or byte offset and read a bounded slice of a stored tool result.',
+        readViewSchema,
+    ),
+    tool(
+        'view-search',
+        'Search a stored tool result for literal text with optional context lines and pagination.',
+        searchViewSchema,
+    ),
+    tool(
+        'view-match',
+        'Regex match lines of a stored tool result with optional context lines and pagination.',
+        matchViewSchema,
+    ),
     tool(
         'spawn',
         'Delegate work with selected context and grants. Optional fork creates a workspace.',
@@ -76,14 +96,18 @@ export const protocol = [
     tool('ability-append', 'Grant abilities to a direct child.', grant),
     tool('ability-revoke', 'Revoke abilities from a direct child and descendants.', grant),
     tool('ability-decide', 'Decide a permission request.', z.strictObject({ id: str, approve: z.boolean() })),
-    tool('knowledge-read', 'Read WORKSPACE.md with optional byte offset.', offset),
+    tool(
+        'knowledge-read',
+        'Read WORKSPACE.md. Omit offset to inspect via view syscalls, or pass a byte offset for a bounded chunk.',
+        offset,
+    ),
 ]
 
 /** Lists the workspace operations whose execution requires kernel ownership. */
 export const kernelTools = [
     tool(
         'knowledge-update',
-        'Edit WORKSPACE.md by revision. Range uses [start,end) byte offsets. Max 2048 bytes and 200 lines.',
+        'Edit WORKSPACE.md by revision. Range uses [start,end) byte offsets. Subject to context.view byte/line limits.',
         z.strictObject(textEditFields),
     ),
     tool('workspace-list', 'List workspaces.', empty),

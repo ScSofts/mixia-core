@@ -3,10 +3,19 @@ import { restoreTurns } from '../context/history.js'
 import { maintenance } from '../ability/maintenance.js'
 import { services } from '../context/services.js'
 import { createContextCalls } from '../syscall/context.js'
+import { createViewCalls } from '../syscall/view.js'
 import { terminal } from '../task/state.js'
 
 import { z } from 'zod'
-import { messageSchema, type CompactOptions, turnSchema, validate } from '../schema.js'
+import {
+    messageSchema,
+    resolveViewPolicy,
+    type CompactOptions,
+    type ViewRecord,
+    turnSchema,
+    validate,
+    viewRecordSchema,
+} from '../schema.js'
 import type { Turn, Message } from '../contracts.js'
 import { createRegistry } from '../task/registry.js'
 import { createStorage } from '../workspace/store.js'
@@ -31,12 +40,13 @@ export type { Options } from './options.js'
 export function createRuntime(input: Options) {
     const options = resolveOptions(input)
     const { limits } = options
+    const viewPolicy = resolveViewPolicy(options.context)
     const events = createEvents()
-    const storage = createStorage(options.directory, events.publish)
+    const storage = createStorage(options.directory, events.publish, viewPolicy)
     const archive = options.persist ? createArchive(options.directory, options.historyDirectory) : undefined
     const catalog = createCatalog()
 
-    const reg = createRegistry(limits, (event) => publish(event), archive)
+    const reg = createRegistry(limits, (event) => publish(event), archive, viewPolicy.max_store_bytes)
     const { tree, session, publish, checkpoint } = createSessions(reg, archive, events.publish)
     catalog.register(maintenance())
     const { prepare, infer, compatible, listWorkers, manual } = createAgents(options, catalog, storage, () =>
@@ -60,14 +70,21 @@ export function createRuntime(input: Options) {
         compatible,
         services(options.context, manual, removeHistory),
     )
-    const { call, fork } = createWorkspaceCalls(storage, access.call)
-    const engine = createEngine(reg, limits, publish, createExecutor(options), {
-        prepare: prepare(access, fork),
-        infer,
-        call: createContextCalls(options, manual, call),
-        /** Release every lock owned by a finishing task. */
-        release: (s) => storage.locks.release(s.task.tid),
-    })
+    const { call, fork } = createWorkspaceCalls(storage, access.call, viewPolicy)
+    const engine = createEngine(
+        reg,
+        limits,
+        publish,
+        createExecutor(options),
+        {
+            prepare: prepare(access, fork),
+            infer,
+            call: createViewCalls(options, createContextCalls(options, manual, call)),
+            /** Release every lock owned by a finishing task. */
+            release: (s) => storage.locks.release(s.task.tid),
+        },
+        viewPolicy,
+    )
 
     /** Start a fresh kernel and return its ID. Restored history conveys no grants. */
     function start(
@@ -76,14 +93,17 @@ export function createRuntime(input: Options) {
         abilities: string[] = [],
         history: readonly (Turn | Message)[] = [],
         through = 0,
+        views: readonly ViewRecord[] = [],
     ) {
         const prior = restoreTurns(validate(z.union([turnSchema, messageSchema]).array(), history, 'history'))
+        const priorViews = validate(viewRecordSchema.array(), views, 'views')
         const state = engine.spawn(
             { preset: 'kernel', prompt, abilities },
             workspace,
             undefined,
             prior,
             validate(z.int().min(0).max(prior.length), through, 'history boundary'),
+            priorViews,
         )
         return state.task.tid
     }

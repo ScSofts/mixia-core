@@ -4,6 +4,7 @@ import type { MessageList } from '../contracts.js'
 import type { Assignment, Limits, TaskStatus } from '../contracts.js'
 import type { Publish } from '../event/stream.js'
 import { check } from '../common.js'
+import { viewDefaults, type ViewRecord } from '../schema/context.js'
 
 import { terminal, wake, type State } from './state.js'
 
@@ -11,7 +12,12 @@ import { terminal, wake, type State } from './state.js'
 export * from './state.js'
 
 /** Maintain task identity, ownership and lifecycle notifications for one runtime. */
-export function createRegistry(limits: Limits, publish: Publish, archive?: ReturnType<typeof createArchive>) {
+export function createRegistry(
+    limits: Limits,
+    publish: Publish,
+    archive?: ReturnType<typeof createArchive>,
+    maxStoreBytes: number = viewDefaults.max_store_bytes,
+) {
     const states = new Map<string, State>()
 
     /** Resolve a live task ID or throw NOT_FOUND. */
@@ -82,8 +88,19 @@ export function createRegistry(limits: Limits, publish: Publish, archive?: Retur
         prior: MessageList,
         assignment: MessageList,
         p?: State,
+        priorViews: readonly ViewRecord[] = [],
     ) {
-        const state = initialize(input, workspace_id, model, prior, assignment, p, archive)
+        const state = initialize(
+            input,
+            workspace_id,
+            model,
+            prior,
+            assignment,
+            p,
+            archive,
+            maxStoreBytes,
+            priorViews,
+        )
         const { tid } = state.task
         states.set(tid, state)
         p?.children.add(tid)

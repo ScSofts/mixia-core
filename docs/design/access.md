@@ -202,17 +202,29 @@ its changes. No kernel needs to hold the mutex during model inference.
 Resolve paths against authorized workspace roots. Prevent traversal, unauthorized
 absolute paths, and escapes through filesystem links.
 
-### 9.2 Content limits
+### 9.2 Content limits & tool-result views
 
-Both `fs.read` and `fs.write` enforce **200 lines or 2,048 UTF-8 bytes per tool call**,
-whichever limit comes first.
+All inline tool results, `view-*` responses, optional chunked reads and text writes
+are governed by `[context.view]` (default **300 lines or 8,192 UTF-8 bytes per call**,
+whichever limit comes first):
 
-- Reads preserve character boundaries and return continuation metadata and offsets
-  when truncated. Support progressive reading.
-- Writes reject oversized input without silent truncation. Support bounded append
-  and range replacement. Validate the expected revision for existing files.
-- Apply the same limits to equivalent content-bearing operations, including initial
-  content in `fs.create`.
+- Every tool call receives a unique runtime-issued UUIDv7 `call_id`. The runtime
+  stores the full normalized output in the task's private `ViewStore` (backed by a
+  bounded RAM cache and persistent `<tid>.views.jsonl` when persistence is enabled).
+  Outputs exceeding the configured limit return a bounded UTF-8 preview with
+  `call_id` and preserved scalar metadata (such as `revision` and `size`).
+- Agents inspect stored tool outputs by `call_id` through builtin `view` syscalls:
+  `view-list`, `view-read` (seek by 1-based `line` or UTF-8 byte `offset`, with
+  `max_lines`/`max_bytes`), `view-search` (literal search), and `view-match`
+  (line-scoped regex match). Every `view-*` call enforces task isolation and
+  rechecks revoked grants.
+- `fs.read` (and `knowledge-read` / `fork-knowledge`) reads full UTF-8 files up to
+  `max_file_bytes` (default 2 MiB) so agents can search or regex-match them via
+  `view-*`, while still accepting an optional byte `offset` for lightweight chunked
+  reads without buffering the entire file.
+- Writes (`fs.write`, `fs.create`, `knowledge-update`) reject oversized input
+  without silent truncation, support bounded append and byte-range replacement, and
+  validate the expected SHA-256 revision.
 - Native copies and moves are exempt because file contents stay outside model context.
 
 ### 9.3 Cross-workspace transfers

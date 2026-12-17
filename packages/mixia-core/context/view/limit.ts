@@ -1,0 +1,85 @@
+import type { ViewPolicy } from '../../schema/context.js'
+import { countLines, sliceBuffer } from '../../shared/slice.js'
+import type { ViewStore } from './store.js'
+
+/** Check whether a value is a non-null plain object rather than an array or primitive. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Check whether a sibling field is a compact scalar safe to preserve beside a preview. */
+function isCompactScalar(value: unknown): value is string | number | boolean {
+    if (typeof value === 'number' || typeof value === 'boolean') {
+        return true
+    }
+    return typeof value === 'string' && Buffer.byteLength(value) <= 256
+}
+
+/** Collect compact scalar metadata fields (such as revision or size) from a content object. */
+function collectMeta(raw: Record<string, unknown>) {
+    const entries = Object.entries(raw).filter(([key, value]) => key !== 'content' && isCompactScalar(value))
+    return Object.fromEntries(entries) as Record<string, string | number | boolean>
+}
+
+/** Extract inspectable UTF-8 text and compact metadata from any tool return value. */
+function extractPayload(raw: unknown) {
+    if (typeof raw === 'string') {
+        return { text: raw, meta: {} as Record<string, string | number | boolean> }
+    }
+    if (isRecord(raw) && typeof raw.content === 'string') {
+        return { text: raw.content, meta: collectMeta(raw) }
+    }
+    return {
+        text: JSON.stringify(raw, null, 2) ?? 'null',
+        meta: {} as Record<string, string | number | boolean>,
+    }
+}
+
+/**
+ * Store a tool result under its unique call_id and cap what enters model context.
+ * Results within max_bytes and max_lines pass through unmodified; oversized outputs
+ * return a bounded UTF-8 preview with call_id and preserved scalar metadata.
+ */
+export function limitToolResult(
+    store: ViewStore,
+    callId: string,
+    tool: string,
+    grants: readonly string[],
+    raw: unknown,
+    policy: ViewPolicy,
+) {
+    const { text, meta } = extractPayload(raw)
+    const buffer = Buffer.from(text, 'utf8')
+    const bytes = buffer.length
+    const lines = countLines(text)
+    const serializedBytes = Buffer.byteLength(JSON.stringify(raw) ?? 'null')
+    const truncated =
+        bytes > policy.max_bytes || lines > policy.max_lines || serializedBytes > policy.max_bytes
+    const stored = store.put({
+        call_id: callId,
+        tool,
+        grants: [...grants],
+        text,
+        bytes,
+        lines,
+        meta,
+        truncated,
+        created_at: Date.now(),
+    })
+    if (!truncated) {
+        return raw
+    }
+    const preview = sliceBuffer(buffer, 0, policy.max_bytes, policy.max_lines)
+    return {
+        ...meta,
+        call_id: callId,
+        truncated: true,
+        stored,
+        content: preview.content,
+        total_bytes: bytes,
+        total_lines: lines,
+        shown_bytes: preview.nextOffset,
+        shown_lines: preview.lines,
+        hint: 'Use view-read, view-search, or view-match with call_id to inspect the full output.',
+    }
+}

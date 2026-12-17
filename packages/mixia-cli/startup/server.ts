@@ -27,7 +27,7 @@ export function createServer(config: Configuration) {
         generation: config.generation,
     })
     config.workspaces.forEach(runtime.storage.adopt)
-    runtime.catalog.register(filesystem(runtime.storage))
+    runtime.catalog.register(filesystem(runtime.storage, config.context?.view))
     runtime.catalog.register(sharing(runtime.storage))
     runtime.catalog.register(verification(runtime.storage))
     runtime.catalog.register(globalSettings(config))

@@ -1,4 +1,4 @@
-import type { AbilityPack, Storage } from 'mixia-core'
+import { resolveViewPolicy, type AbilityPack, type Storage, type ViewOptions } from 'mixia-core'
 import { contentTools } from './tools/content.js'
 import { entryTools } from './tools/entries.js'
 import { lockTools } from './tools/locks.js'
@@ -7,8 +7,9 @@ import { lockTools } from './tools/locks.js'
 export { verification } from './tools/verify.js'
 
 /** Assemble file tools and derive the set of distinct leaf permissions they advertise. */
-export function filesystem(storage: Storage): AbilityPack {
-    const tools = [...contentTools(storage), ...entryTools(storage), ...lockTools(storage)]
+export function filesystem(storage: Storage, view?: ViewOptions): AbilityPack {
+    const policy = resolveViewPolicy({ view })
+    const tools = [...contentTools(storage, policy), ...entryTools(storage), ...lockTools(storage)]
     const ids = new Set(tools.flatMap((t) => t.grants.flat()))
     return {
         id: 'fs',

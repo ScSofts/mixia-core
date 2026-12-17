@@ -3,6 +3,7 @@ import type { Action } from '../message/model.js'
 import { check } from '../common.js'
 import { terminal, type Registry, type State } from '../task/registry.js'
 import type { createTaskCalls } from '../syscall/tasks.js'
+import { viewDefaults, type ViewPolicy } from '../schema/context.js'
 import { failure, feedback } from './feedback.js'
 import { createDispatcher, type Call } from './dispatch.js'
 
@@ -22,8 +23,14 @@ function submission(s: State, response: Reply) {
 }
 
 /** Handle child review, tool dispatch and final submission for a model decision. */
-export function createHandler(reg: Registry, sys: TaskCalls, call: Call, release: (s: State) => void) {
-    const dispatch = createDispatcher(reg, sys, call)
+export function createHandler(
+    reg: Registry,
+    sys: TaskCalls,
+    call: Call,
+    release: (s: State) => void,
+    viewPolicy: ViewPolicy = viewDefaults,
+) {
+    const dispatch = createDispatcher(reg, sys, call, viewPolicy)
 
     /** Return true only once the task can release resources and exit inference. */
     async function apply(s: State, response: Reply) {

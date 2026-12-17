@@ -46,7 +46,7 @@
 
 ### 1. 类操作系统的系统调用与层级任务树
 - **Kernel 与 Worker 职责分离**：用户只与 **Kernel** 交互。Kernel 负责理解目标、拆分计划、委派专业 Worker、维护 `WORKSPACE.md` 并向用户呈报越权请求；Worker 仅在被授予的上下文与能力范围内执行任务、可递归创建子任务，但无法直接联系用户或操作无关任务树。
-- **精简稳定的编排原语**：Agent 通过统一系统调用协作——包括 `spawn`、`wait`（`all` / `any`）、`send`、`kill`、`review`、`submit`、`ability-*`、`context-*`、`knowledge-*`，以及仅限 Kernel 调用的 `workspace-*`。
+- **精简稳定的编排原语**：Agent 通过统一系统调用协作——包括 `spawn`、`wait`（`all` / `any`）、`send`、`kill`、`review`、`submit`、`ability-*`、`context-*`、`view-*`、`knowledge-*`，以及仅限 Kernel 调用的 `workspace-*`。
 - **结构化交付物与原地修订**：Worker 结束当前轮次时提交结构化交付物（`summary`、`artifacts`、`verification`、`remaining_issues`）。父任务可验收关闭，或通过 `send` 给出具体修改意见，在同一 `tid` 上恢复该 Worker 继续执行。
 - **非阻塞事件驱动调度**：等待子任务、文件锁或权限审批时自动释放推理槽位。最大任务深度、总并发数、单模型并发、活跃任务数、推理轮次、Token 与费用预算均可在宿主侧统一配置并沿任务树生效。
 
@@ -60,7 +60,7 @@
 - **隔离工作区 + 单例 `global` 共享库**：常规工作区隔离项目文件与 `WORKSPACE.md`，同一工作区内可并行运行多个共享文件但对话与任务树完全独立的 Kernel；全局唯一的 `global` 工作区保存可复用模板、素材与参考库，访问受显式全局能力管控。
 - **无需 Git 的 Fork 与三方合并**：Kernel 可对工作区执行 `fork`（复制普通文件与 `WORKSPACE.md`，不带入运行中任务、锁与授权）并在后续通过基于共同祖先的三方比对执行 `merge`，自动合并无冲突更改并将冲突交由 Kernel 审核。
 - **受保护的 `WORKSPACE.md` 写入**：仅 Kernel 可更新 `WORKSPACE.md`，且强制经过运行时互斥锁与 SHA-256 乐观修订校验，推理期间不持有互斥锁。
-- **有界 UTF-8 读写与原生二进制传输**：文本读写每调用严格限制 **200 行或 2,048 UTF-8 字节**（先到为准），保护多字节字符边界，返回续读偏移与修订号，并支持可恢复回收站；跨工作区传输（`share.copy`、`share.move`）与 `verify.asset`（SHA-256 校验）在模型上下文之外原生搬运大文件与二进制资源。
+- **通用工具结果限制与 `view` 系统调用**：每次工具调用均分配唯一 UUIDv7 `call_id`。任意工具（包括 `fs.read`、`fs.list` 或自定义能力包）的超大输出都会受 `[context.view]` 统一限制（默认 **8,192 UTF-8 字节或 300 行**），完整内容存入任务私有的 `ViewStore`（有界内存缓存 + 启用持久化时落盘为 `.views.jsonl`），Agent 可通过 `view-list`、`view-read`（按行或字节偏移 seek 与限长）、`view-search`（字面量检索）和 `view-match`（按行正则匹配）按需查看，且每次查询均复核权限撤销。`fs.read` 同时保留可选 `offset` 参数以支持轻量分块读取；`fs.write` 使用同一字节/行上限与 SHA-256 修订校验。跨工作区传输（`share.copy`、`share.move`）与 `verify.asset` 在模型上下文之外原生搬运大文件与二进制资源。
 - **显式独占文件写锁**：Agent 与宿主可通过规范路径上的独占写锁协调并发写入（允许并发读取）。取消任务时会等待正在进行的操作安全结束后再释放锁。
 
 ### 4. 有界上下文压缩、私有回溯与会话检查点

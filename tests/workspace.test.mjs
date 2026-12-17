@@ -15,9 +15,9 @@ test('a deleted directory conflicts with a new descendant and blocks unrelated w
 test('chunk boundaries preserve UTF-8 and stale edits are rejected', (t) => {
     const storage = createStorage(temporaryDirectory(t))
     const file = storage.file(storage.create('work'), 'note')
-    writeFileSync(file, 'a'.repeat(2047) + '🌱')
+    writeFileSync(file, 'a'.repeat(8191) + '🌱')
     const first = readChunk(file)
-    assert.equal(first.next, 2047)
+    assert.equal(first.next, 8191)
     assert.equal(readChunk(file, first.next).content, '🌱')
     const replacement = { revision: first.revision, content: 'updated' }
     const saved = edit(file, replacement)

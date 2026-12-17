@@ -1,17 +1,19 @@
 import { z } from 'zod'
-import { offsetSchema, textEditSchema, validate } from '../schema.js'
+import { offsetSchema, textEditSchema, validate, viewDefaults, type ViewPolicy } from '../schema.js'
 import * as fs from 'node:fs'
 import { check } from '../common.js'
+import { countLines, decodeUtf8, isContinuation, sliceBuffer } from '../shared/slice.js'
 import { inspect } from './paths.js'
 import { atomic, contentRevision, scanFile } from './revisions.js'
 
-/** Validate the shared 2048-byte and 200-line text limit before writing. */
-export function bounded(value: unknown): string {
+type TextBounds = Pick<ViewPolicy, 'max_bytes' | 'max_lines'>
+
+/** Validate the configured byte and line text limit before writing. */
+export function bounded(value: unknown, policy: TextBounds = viewDefaults): string {
     const text = validate(z.string(), value, 'text')
     check(
-        Buffer.byteLength(text) <= 2048 &&
-            (text.match(/\r\n|\r|\n/g)?.length ?? 0) + (text && !/[\r\n]$/.test(text) ? 1 : 0) <= 200,
-        'Maximum 2048 bytes or 200 lines',
+        Buffer.byteLength(text) <= policy.max_bytes && countLines(text) <= policy.max_lines,
+        `Maximum ${policy.max_bytes} bytes or ${policy.max_lines} lines`,
         'LIMIT',
     )
     return text
@@ -22,57 +24,50 @@ function offset(value: unknown, max: number) {
     return validate(offsetSchema.max(max), value, 'byte offset')
 }
 
-/** Detect a UTF-8 continuation byte to prevent partial character reads and writes. */
-function continuation(byte?: number) {
-    return byte !== undefined && (byte & 192) === 128
-}
-
-/** Find the last allowed line boundary, treating CRLF as one newline. */
-function lineEnd(data: Buffer, end: number) {
-    let lines = 0
-    const last = data.subarray(0, end).findIndex((byte, index) => {
-        const newline = byte === 10 || (byte === 13 && data[index + 1] !== 10)
-        return newline && ++lines === 200
-    })
-    if (last >= 0) {
-        return last + 1
+/** Read a complete UTF-8 file up to maxBytes along with its SHA-256 revision and byte size. */
+export function readText(file: string, maxBytes: number = viewDefaults.max_file_bytes) {
+    const stat = inspect(file)
+    check(stat && stat.isFile(), 'Expected file')
+    check(
+        stat.size <= maxBytes,
+        `File exceeds ${maxBytes} bytes; pass offset for chunked reads or use share.copy`,
+        'LIMIT',
+    )
+    const data = fs.readFileSync(file)
+    return {
+        content: decodeUtf8(data),
+        revision: contentRevision(data),
+        size: data.length,
     }
-    return end
 }
-const decoder = new TextDecoder('utf8', { fatal: true, ignoreBOM: true })
 
 /** Return a bounded UTF-8 excerpt, its next byte offset and the complete file revision. */
-export function readChunk(file: string, start: unknown = 0) {
+export function readChunk(file: string, start: unknown = 0, policy: TextBounds = viewDefaults) {
     const stat = inspect(file)
     check(stat && stat.isFile(), 'Expected file')
     const at = offset(start, stat.size)
-    const { data, revision, size } = scanFile(file, at, 2049)
-    let end = Math.min(2048, data.length)
-    while (end && continuation(data[end])) {
-        end--
-    }
-    check(!continuation(data[0]), 'Offset inside a UTF-8 sequence')
-    end = lineEnd(data, end)
+    const { data, revision, size } = scanFile(file, at, policy.max_bytes + 4)
+    const slice = sliceBuffer(data, 0, policy.max_bytes, policy.max_lines)
     return {
-        content: decoder.decode(data.subarray(0, end)),
+        content: slice.content,
         offset: at,
-        next: at + end,
-        truncated: at + end < size,
+        next: at + slice.nextOffset,
+        truncated: at + slice.nextOffset < size,
         revision,
     }
 }
 
 /** Apply a revision-checked replacement, append or byte-range edit atomically. */
-export function edit(file: string, input: Record<string, unknown>) {
+export function edit(file: string, input: Record<string, unknown>, policy: TextBounds = viewDefaults) {
     const args = validate(textEditSchema, input, 'edit')
-    const text = bounded(args.content)
+    const text = bounded(args.content, policy)
     check(inspect(file)?.isFile(), 'Expected existing file')
     const data = fs.readFileSync(file)
     check(contentRevision(data) === args.revision, 'Stale file revision', 'CONFLICT')
     const mode = args.mode ?? 'replace'
     const start = mode === 'append' ? data.length : mode === 'range' ? offset(args.start, data.length) : 0
     const end = mode === 'range' ? offset(args.end, data.length) : data.length
-    check(start <= end && !continuation(data[start]) && !continuation(data[end]), 'Invalid UTF-8 range')
+    check(start <= end && !isContinuation(data[start]) && !isContinuation(data[end]), 'Invalid UTF-8 range')
     const output = Buffer.concat([data.subarray(0, start), Buffer.from(text), data.subarray(end)])
     atomic(file, output)
     return { revision: contentRevision(output) }

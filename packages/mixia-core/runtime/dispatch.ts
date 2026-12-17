@@ -3,6 +3,9 @@ import type { Action } from '../message/model.js'
 import { parseCall } from '../model/protocol.js'
 import type { Registry, State } from '../task/registry.js'
 import type { createTaskCalls } from '../syscall/tasks.js'
+import { isViewCall } from '../syscall/view.js'
+import { limitToolResult } from '../context/view/limit.js'
+import { viewDefaults, type ViewPolicy } from '../schema/context.js'
 import { recordResult, recordError } from './feedback.js'
 
 type TaskCalls = ReturnType<typeof createTaskCalls>
@@ -11,7 +14,12 @@ type TaskCalls = ReturnType<typeof createTaskCalls>
 export type Call = (s: State, name: string, args: Args) => unknown
 
 /** Route each action to task lifecycle operations or the injected syscall handler. */
-export function createDispatcher(reg: Registry, sys: TaskCalls, call: Call) {
+export function createDispatcher(
+    reg: Registry,
+    sys: TaskCalls,
+    call: Call,
+    viewPolicy: ViewPolicy = viewDefaults,
+) {
     /** Record one successful result or failure and signal whether execution can continue. */
     async function run(s: State, parent: Message, action: Action) {
         const { signal } = s.controller
@@ -25,8 +33,11 @@ export function createDispatcher(reg: Registry, sys: TaskCalls, call: Call) {
                 ? sys.calls[name]!(s, args)
                 : call(s, name, args))
             signal.throwIfAborted()
-
-            recordResult(s, parent, action, raw ?? 'ok')
+            const value = raw ?? 'ok'
+            const bounded = isViewCall(name)
+                ? value
+                : limitToolResult(s.views, action.call_id, name, s.resultGrants ?? [], value, viewPolicy)
+            recordResult(s, parent, action, bounded)
         } catch (error) {
             signal.throwIfAborted()
             recordError(s, parent, action, error)

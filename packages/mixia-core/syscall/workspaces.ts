@@ -1,14 +1,26 @@
 import type { Storage } from '../workspace/store.js'
 import { check, string } from '../common.js'
 import { knowledge } from '../workspace/paths.js'
-import { readChunk } from '../workspace/content.js'
+import { readChunk, readText } from '../workspace/content.js'
 import { kernelTools, protocol } from '../model/protocol.js'
-import { validate, textEditSchema } from '../schema.js'
+import { validate, textEditSchema, viewDefaults, type ViewPolicy } from '../schema.js'
 import type { Call } from '../runtime/dispatch.js'
 
 /** Route workspace operations while tracking forks by owning kernel ID. */
-export function createWorkspaceCalls(storage: Storage, fallback: Call) {
+export function createWorkspaceCalls(
+    storage: Storage,
+    fallback: Call,
+    viewPolicy: ViewPolicy = viewDefaults,
+) {
     const forks = new Map<string, Set<string>>()
+
+    /** Read either a chunk at an explicit byte offset or the full UTF-8 document for view limiting. */
+    function readDocument(file: string, at: unknown) {
+        if (at !== undefined) {
+            return readChunk(file, at, viewPolicy)
+        }
+        return readText(file, viewPolicy.max_file_bytes)
+    }
 
     /** Remember a fork so only its creating kernel can review or merge it. */
     function track(kernel: string, id: string) {
@@ -33,7 +45,7 @@ export function createWorkspaceCalls(storage: Storage, fallback: Call) {
     const call: Call = (s, name, a) => {
         const { workspace_id: workspace, tid, parent_tid } = s.task
         if (name === 'knowledge-read') {
-            return readChunk(storage.file(workspace, knowledge), a.offset)
+            return readDocument(storage.file(workspace, knowledge), a.offset)
         }
         if (protocol.some((t) => t.name === name) && !name.startsWith('ability-')) {
             throw new Error('Use structured response for ' + name)
@@ -57,7 +69,7 @@ export function createWorkspaceCalls(storage: Storage, fallback: Call) {
             case 'workspace-fork':
                 return fork(tid, workspace, string(a.id))
             case 'fork-knowledge':
-                return readChunk(storage.file(ownedFork(tid, a.id), knowledge), a.offset)
+                return readDocument(storage.file(ownedFork(tid, a.id), knowledge), a.offset)
             case 'workspace-merge':
                 return storage.merge(
                     ownedFork(tid, a.id),

@@ -108,7 +108,7 @@ export function createArchive(directory: string, historyDirectory?: string) {
             })
     }
 
-    /** Add interrupted task IDs and previous outcomes to the resumed conversation. */
+    /** Add interrupted task IDs, previous outcomes and persisted views to the resumed conversation. */
     function recover(id: string) {
         const { workspace, history, tasks, through } = load(id)
         const unresolved = tasks.filter((t) => !completed(t.status))
@@ -123,7 +123,7 @@ export function createArchive(directory: string, historyDirectory?: string) {
                 { type: 'runtime' },
             ),
         )
-        return { workspace, history, through }
+        return { workspace, history, through, views: journals.loadViews(id) }
     }
     return {
         checkpoint,
@@ -133,6 +133,7 @@ export function createArchive(directory: string, historyDirectory?: string) {
         recover,
         instructions: journals.instructions,
         journal: journals.journal,
+        views: journals.views,
         remove,
     }
 }

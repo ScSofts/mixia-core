@@ -1,4 +1,5 @@
 import type { Conversation } from '../context/history.js'
+import type { ViewStore } from '../context/view/store.js'
 import { notifyAll } from '../shared/values.js'
 import type { Task, Delivery, TaskStatus } from '../contracts.js'
 
@@ -15,6 +16,7 @@ export interface State {
     children: Set<string>
     inbox: Delivery[]
     history: Conversation
+    views: ViewStore
     resultGrants?: string[]
     saveInstructions?: (value: string) => void
     results: unknown[]

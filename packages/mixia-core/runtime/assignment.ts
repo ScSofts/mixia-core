@@ -2,7 +2,7 @@ import { userMessage, systemMessage } from '../message/create.js'
 import { budget } from '../context/budget.js'
 import { compact } from '../context/compression/compact.js'
 import type { State } from '../task/state.js'
-import { compactOptionsSchema, validate, type CompactOptions } from '../schema.js'
+import { compactOptionsSchema, resolveViewPolicy, validate, type CompactOptions } from '../schema.js'
 import { check } from '../common.js'
 import type { Assignment, WorkerPreset } from '../contracts.js'
 import { createWorkerRegistry } from '../agent/presets.js'
@@ -22,6 +22,7 @@ export function createAgents(
     requests: () => ReturnType<Access['requests']>,
 ) {
     const { model } = options
+    const viewPolicy = resolveViewPolicy(options.context)
     const { get: worker, workers } = createWorkerRegistry(model, options.workers)
 
     const skills = new Map((options.skills ?? []).map((s) => [s.id, s]))
@@ -61,7 +62,7 @@ export function createAgents(
                 ? access.delegate(parent, preset.id, input.abilities ?? [])
                 : catalog.expand(input.abilities ?? [])
             const assignment: Assignment = { ...input, preset: preset.id, abilities, prompt: input.prompt }
-            const history = context(assignment, storage, workspace, parent)
+            const history = context(assignment, storage, workspace, parent, viewPolicy)
             history.push(
                 userMessage(
                     assignment.prompt,

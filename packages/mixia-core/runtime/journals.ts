@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import { z } from 'zod'
 import { createStream, jsonLines } from 'mixia-history'
+import { createViewJournal } from '../context/view/journal.js'
 import { messageSchema } from '../schema/message/index.js'
 import { resolvePath, inspect } from '../workspace/paths.js'
 import { check, uuid } from '../common.js'
@@ -31,6 +32,21 @@ export function createJournals(base: string) {
         return messages
     }
 
+    /** Open a private random-access JSON Lines journal for one task's tool-result views. */
+    function views(kernel: string, task: string) {
+        const root = folder(kernel)
+        fs.mkdirSync(root, { recursive: true, mode: 0o700 })
+        const file = id(task) + '.views.jsonl'
+        return createViewJournal(() => resolvePath(folder(kernel), file))
+    }
+
+    /** Load persisted kernel view records when resuming a saved session. */
+    function loadViews(kernel: string) {
+        return views(kernel, kernel)
+            .loadAll()
+            .map((entry) => entry.record)
+    }
+
     /** Validate all filenames before deleting one inactive session's journals. */
     function remove(kernel: string) {
         const root = folder(kernel)
@@ -39,7 +55,10 @@ export function createJournals(base: string) {
         }
         const names = fs.readdirSync(root)
         const files = names.map((name) => {
-            check(/^[a-f0-9-]{36}\.(messages|instructions)\.jsonl$/.test(name), 'Unexpected history file')
+            check(
+                /^[a-f0-9-]{36}\.(messages|instructions|views)\.jsonl$/.test(name),
+                'Unexpected history file',
+            )
             return resolvePath(root, name)
         })
         files.forEach((file) => fs.unlinkSync(file))
@@ -60,5 +79,5 @@ export function createJournals(base: string) {
             previous = value
         }
     }
-    return { journal, load, remove, instructions }
+    return { journal, load, views, loadViews, remove, instructions }
 }

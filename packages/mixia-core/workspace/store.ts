@@ -1,5 +1,6 @@
 import type { Publish } from '../event/stream.js'
 import { check } from '../common.js'
+import { viewDefaults, type ViewPolicy } from '../schema.js'
 import { createLocks } from '../lock/manager.js'
 import { knowledge } from './paths.js'
 import { documentAt } from './revisions.js'
@@ -9,7 +10,11 @@ import { createFiles } from './files.js'
 import { createForks } from './forks.js'
 
 /** Compose registration, document editing, locks, fork management and file recovery. */
-export function createStorage(directory: string, publish: Publish = () => undefined) {
+export function createStorage(
+    directory: string,
+    publish: Publish = () => undefined,
+    viewPolicy: ViewPolicy = viewDefaults,
+) {
     const registry = createDirectory(directory)
     const { root, file, create, adopt, list } = registry
     const locks = createLocks(publish)
@@ -39,7 +44,7 @@ export function createStorage(directory: string, publish: Publish = () => undefi
         return exclusive(id, () => {
             check(id !== 'global', 'No global document')
             const path = file(id, knowledge)
-            return edit(path, { ...range, revision: expected, content }).revision
+            return edit(path, { ...range, revision: expected, content }, viewPolicy).revision
         })
     }
 

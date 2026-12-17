@@ -51,6 +51,7 @@ export function taskMethods(runtime: Runtime, initial: string) {
             params.abilities ?? defaults,
             saved?.history,
             saved?.through,
+            saved?.views,
         )
         active.add(tid)
         void runtime.wait(tid).then(() => active.delete(tid))

@@ -13,6 +13,33 @@ export const contextDefaults = {
     max_levels: 2,
 } as const
 
+/** Define default inline tool-result limits, RAM cache budget and safe UTF-8 file read cap. */
+export const viewDefaults = {
+    max_bytes: 8192,
+    max_lines: 300,
+    max_store_bytes: 16 * 1024 * 1024,
+    max_file_bytes: 2 * 1024 * 1024,
+} as const
+
+/** Validate optional general tool-result and view buffer limits. */
+export const viewOptionsSchema = z.strictObject({
+    max_bytes: positive.optional(),
+    max_lines: positive.optional(),
+    max_store_bytes: positive.optional(),
+    max_file_bytes: positive.optional(),
+})
+
+/** Configure optional inline tool-result limits, RAM cache size and safe UTF-8 file cap. */
+export type ViewOptions = z.infer<typeof viewOptionsSchema>
+
+/** Resolved positive byte and line limits governing tool results, views and text edits. */
+export interface ViewPolicy {
+    max_bytes: number
+    max_lines: number
+    max_store_bytes: number
+    max_file_bytes: number
+}
+
 /**
  * Validate per-request limits and compression settings.
  * Trigger must exceed target. Reserving output requires an explicit token window.
@@ -39,6 +66,7 @@ export const contextSchema = z
                 max_requests: positive.optional(),
             })
             .optional(),
+        view: viewOptionsSchema.optional(),
     })
     .refine(
         (c) =>
@@ -81,4 +109,67 @@ export const readContextSchema = z.strictObject({
     message_id: z.uuid().optional(),
     offset: z.int().nonnegative().optional(),
     limit: positive.max(8192).optional(),
+})
+
+/** Resolve configured view limits with defaults for bytes, lines, cache and file caps. */
+export function resolveViewPolicy(config?: ContextOptions): ViewPolicy {
+    return { ...viewDefaults, ...config?.view }
+}
+
+/** Validate scalar metadata preserved alongside truncated tool result previews. */
+export const viewMetaValueSchema = z.union([z.string(), z.number(), z.boolean()])
+
+/** Validate one persisted tool-result view record stored in a task's private view journal. */
+export const viewRecordSchema = z.strictObject({
+    call_id: z.uuid(),
+    tool: z.string().min(1),
+    grants: z.array(z.string().min(1)),
+    text: z.string(),
+    bytes: z.int().nonnegative(),
+    lines: z.int().nonnegative(),
+    meta: z.record(z.string(), viewMetaValueSchema),
+    truncated: z.boolean(),
+    created_at: z.int().nonnegative(),
+})
+
+/** Represents a validated persisted tool-result view record. */
+export type ViewRecord = z.infer<typeof viewRecordSchema>
+
+/** Validate pagination options when listing stored tool-result views for the current task. */
+export const listViewSchema = z.strictObject({
+    limit: positive.max(100).optional(),
+})
+
+/** Validate seek (line or byte offset) and limit parameters for view-read. */
+export const readViewSchema = z
+    .strictObject({
+        call_id: z.uuid(),
+        line: positive.optional(),
+        offset: z.int().nonnegative().optional(),
+        max_lines: positive.optional(),
+        max_bytes: positive.optional(),
+    })
+    .refine((v) => !(v.line !== undefined && v.offset !== undefined), 'Specify either line or offset')
+
+/** Validate literal search parameters over a stored tool result by call ID. */
+export const searchViewSchema = z.strictObject({
+    call_id: z.uuid(),
+    query: z.string().min(1).max(512),
+    case_sensitive: z.boolean().optional(),
+    context_lines: z.int().min(0).max(5).optional(),
+    offset: z.int().nonnegative().optional(),
+    limit: positive.max(100).optional(),
+})
+
+/** Validate line-scoped regex match parameters over a stored tool result by call ID. */
+export const matchViewSchema = z.strictObject({
+    call_id: z.uuid(),
+    pattern: z.string().min(1).max(256),
+    flags: z
+        .string()
+        .regex(/^[iu]*$/)
+        .optional(),
+    context_lines: z.int().min(0).max(5).optional(),
+    offset: z.int().nonnegative().optional(),
+    limit: positive.max(100).optional(),
 })
