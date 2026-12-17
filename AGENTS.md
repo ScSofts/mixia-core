@@ -4,7 +4,7 @@
 
 - Use Node and Yarn Classic workspaces.
 - Keep the runtime independent of providers, packs and interfaces. Use typed factories and inject trusted extensions through core contracts.
-- Keep Mixia headless. Reserve server stdout for the JSON Lines protocol in docs/api.md. Clients own presentation.
+- Keep Mixia headless. Reserve server stdout for the JSON-RPC 2.0 (JSON Lines) protocol in docs/api.md. Clients own presentation.
 - Enforce task ownership, ability checks, path isolation and cancellation in runtime code. Never rely on prompts for enforcement.
 - Keep task conversations private. Publish only operational metadata and submitted results.
 - Follow `docs/plan.md` for scenarios.
@@ -28,6 +28,7 @@
 - Give every function and module export at least one descriptive comment line. Cover local helpers, named callbacks, methods and re-exports. Explain what the code does for its caller. Avoid merely restating the name.
 - Document important interfaces and data structures with detailed JSDoc. Describe the contract, field meanings, units, ownership, invariants, expected results and failure conditions where relevant. Include a short usage example when it clarifies the contract.
 - Keep comments accurate when changing behavior. Document shared contracts at their definition and explain what each public entry point exposes.
+- Keep `README.md` and `README.zh-CN.md` synchronized with project changes whenever features, architecture, API methods, packages, configuration, or project status change.
 
 ## Implementation and verification order
 
