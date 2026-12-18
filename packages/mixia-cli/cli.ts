@@ -18,7 +18,7 @@ export async function cli(
     output: Writable = process.stdout,
     signal?: AbortSignal,
 ) {
-    const api = createApi(runtime, initial)
+    const api = await createApi(runtime, initial)
     const disconnected = new AbortController()
 
     /** Signal shutdown when the client can no longer receive responses. */

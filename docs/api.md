@@ -160,6 +160,11 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `global.recycle` | `path` | Recycle a global path and return its recovery key |
 | `file.restore` | `key`, `path`, [`workspace_id`] | Restore in the original workspace, including `global` |
 
+Workspace I/O is asynchronous. Wait for a successful response before issuing a
+dependent request. Notifications have no completion reply. Independent operations
+can finish out of order. A fork or merge requires exclusive use of the affected
+trees while it runs. Other operations on those trees can return `LOCKED`.
+
 Host transfers, recycle, restore and merge reserve their write targets automatically.
 On `LOCKED` (`-32005`), no changes are applied. Wait for the owner or cancel its task
 before retrying. See [file locking](design/access.md#10-file-locking).

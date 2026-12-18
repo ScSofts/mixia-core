@@ -29,7 +29,10 @@ function namedParams(params: Record<string, unknown> | unknown[]) {
 }
 
 /** Track JSON-RPC 2.0 requests, notifications and batches without blocking concurrent lines. */
-export function createReceiver(api: ReturnType<typeof createApi>, send: (message: Outbound) => void) {
+export function createReceiver(
+    api: Awaited<ReturnType<typeof createApi>>,
+    send: (message: Outbound) => void,
+) {
     const activeIds = new Set<PendingId>()
     const inFlight = new Set<Promise<void>>()
 

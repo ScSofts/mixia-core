@@ -54,15 +54,19 @@ export function createAgents(
 
     /** Resolve a preset and its grants before constructing private assignment messages. */
     const prepare =
-        (access: Access, fork: (tid: string, workspace: string, id: string) => string): Hooks['prepare'] =>
-        (input, workspace, parent) => {
+        (
+            access: Access,
+            fork: (tid: string, workspace: string, id: string, signal: AbortSignal) => Promise<string>,
+        ): Hooks['prepare'] =>
+        async (input, workspace, parent) => {
             check(workspace !== 'global' && storage.list().includes(workspace), 'Expected regular workspace')
             const preset = parent ? worker(input.preset) : kernel
             const abilities = parent
                 ? access.delegate(parent, preset.id, input.abilities ?? [])
                 : catalog.expand(input.abilities ?? [])
             const assignment: Assignment = { ...input, preset: preset.id, abilities, prompt: input.prompt }
-            const history = context(assignment, storage, workspace, parent, viewPolicy)
+            const history = await context(assignment, storage, workspace, parent, viewPolicy)
+            parent?.controller.signal.throwIfAborted()
             history.push(
                 userMessage(
                     assignment.prompt,
@@ -71,9 +75,19 @@ export function createAgents(
             )
             if (input.fork && parent) {
                 check(!parent.task.parent_tid, 'Only kernels may fork workspaces')
-                workspace = fork(parent.task.kernel_tid, workspace, input.fork)
+                workspace = await fork(
+                    parent.task.kernel_tid,
+                    workspace,
+                    input.fork,
+                    parent.controller.signal,
+                )
             }
-            const selected = parent ? preset.model : (options.workspaceModel?.(workspace) ?? preset.model)
+            const selected = parent
+                ? preset.model
+                : await storage.locks.reading(
+                      workspace,
+                      async () => (await options.workspaceModel?.(workspace)) ?? preset.model,
+                  )
             return { input: assignment, workspace, model: selected, history }
         }
 

@@ -7,8 +7,7 @@ import * as fs from 'node:fs'
 import { resolve } from 'node:path'
 import { check } from '../common.js'
 import { completed } from '../task/state.js'
-import { atomic } from '../workspace/revisions.js'
-import { resolvePath } from '../workspace/paths.js'
+import { checkpointFile, resolvePath } from './private-files.js'
 import type { Task, Message } from '../contracts.js'
 
 /**
@@ -75,7 +74,7 @@ export function createArchive(directory: string, historyDirectory?: string) {
     function checkpoint(data: Omit<Snapshot, 'history'>) {
         const root = data.tasks[0]
         check(root && !root.parent_tid, 'Missing kernel')
-        atomic(
+        checkpointFile(
             path(root.tid),
             JSON.stringify({
                 version: 2,

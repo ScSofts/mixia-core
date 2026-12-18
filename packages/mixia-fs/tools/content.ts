@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import * as fs from 'node:fs'
+import * as fs from 'node:fs/promises'
 import {
     readChunk,
     readText,
@@ -31,7 +31,7 @@ export function contentTools(storage: Storage, policy: ViewPolicy = viewDefaults
             'read',
             'Read UTF-8 file. Omit offset to inspect via view syscalls, or pass a byte offset for a bounded chunk.',
             { offset: num.optional() },
-            (a, id, p) => readFile(storage.file(id, p), a.offset),
+            (a, id, p) => storage.read(id, p, (file) => readFile(file, a.offset)),
         ),
         tool(
             'write',
@@ -39,7 +39,7 @@ export function contentTools(storage: Storage, policy: ViewPolicy = viewDefaults
             textEditFields,
             ({ revision, content, mode, start, end }, id, p, c) =>
                 storage.mutate(id, p, c.task.tid, (file) =>
-                    edit(file, { revision, content, mode, start, end }, policy),
+                    edit(file, { revision, content, mode, start, end }, policy, c.signal),
                 ),
         ),
         tool(
@@ -47,13 +47,14 @@ export function contentTools(storage: Storage, policy: ViewPolicy = viewDefaults
             'Create file or directory. Initial content is subject to context.view byte/line limits.',
             { content: z.string().optional(), directory: z.boolean().optional() },
             (a, id, p, c) =>
-                storage.mutate(id, p, c.task.tid, (file) => {
-                    check(!inspect(file), 'Already exists')
+                storage.mutate(id, p, c.task.tid, async (file) => {
+                    check(!(await inspect(file)), 'Already exists')
+                    c.signal.throwIfAborted()
                     if (a.directory === true) {
-                        return fs.mkdirSync(file)
+                        return fs.mkdir(file)
                     }
                     const value = bounded(a.content ?? '', policy)
-                    fs.writeFileSync(file, value, { flag: 'wx' })
+                    await fs.writeFile(file, value, { flag: 'wx' })
                     return { revision: contentRevision(value) }
                 }),
         ),

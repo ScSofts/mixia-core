@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { createLocks, createRuntime, createStorage } from 'mixia-core'
+import { inspect, createLocks, createRuntime, createStorage } from 'mixia-core'
 import { filesystem } from 'mixia-fs'
 import { temporaryDirectory } from './fixture.mjs'
 
@@ -19,12 +19,12 @@ test('atomic write scopes exclude overlapping writers until cleanup finishes', a
     locks.release('writer')
     assert.throws(() => locks.writable('work', 'assets', 'writer'), { code: 'DENIED' })
     locks.writable('work', 'out/note', 'writer')
-    assert.throws(() => locks.withWrites('other', [scope('assets')], assert.fail), { code: 'LOCKED' })
-    assert.throws(() => locks.withWrites('other', [scope('free'), scope('out/note')], assert.fail), {
+    await assert.rejects(() => locks.withWrites('other', [scope('assets')], assert.fail), { code: 'LOCKED' })
+    await assert.rejects(() => locks.withWrites('other', [scope('free'), scope('out/note')], assert.fail), {
         code: 'LOCKED',
     })
     const independent = [scope('output'), scope('assets/new'), scope('out', 'global')]
-    locks.withWrites('other', independent, () => assert.equal(locks.list().length, 5))
+    await locks.withWrites('other', independent, () => assert.equal(locks.list().length, 5))
     assert.equal(locks.list().length, 2)
 
     const controller = new globalThis.AbortController()
@@ -39,66 +39,93 @@ test('atomic write scopes exclude overlapping writers until cleanup finishes', a
     assert.deepEqual(locks.list(), [])
 })
 
-test('automatic mutations preserve task reservations and require authorized paths', async (t) => {
-    const storage = createStorage(temporaryDirectory(t))
-    const id = storage.create('work')
-    const task = await hold(storage.locks, 'out', 'writer')
-    assert.throws(() => storage.writable(id, 'other', 'writer'), { code: 'DENIED' })
-    assert.throws(() => storage.mutate(id, 'WORKSPACE.md', 'writer', assert.fail), { code: 'DENIED' })
-    assert.throws(() => storage.mutate(id, 'out/a', 'other', assert.fail), { code: 'LOCKED' })
-    storage.mutate(id, 'note', 'writer', (file) => {
-        assert.equal(storage.writable(id, 'note', 'writer'), file)
-        assert.throws(() => storage.mutate(id, 'note', 'other', assert.fail), { code: 'LOCKED' })
-        writeFileSync(file, 'text')
+test('a pending host write excludes snapshots and overlapping calls from the same owner', async (t) => {
+    const storage = await createStorage(temporaryDirectory(t))
+    const id = await storage.create('work')
+    const draft = await storage.fork(id, 'draft')
+    const finish = Promise.withResolvers()
+    const pending = storage.mutate(id, 'note', 'user', async (file) => {
+        await finish.promise
+        await writeFile(file, 'saved')
     })
-    const key = storage.recycle(id, 'note', 'writer')
-    assert.throws(() => storage.restore(id, key, 'out', 'user'), { code: 'LOCKED' })
-    storage.restore(id, key, 'out', 'writer')
-    assert.equal(readFileSync(storage.file(id, 'out'), 'utf8'), 'text')
+    try {
+        await assert.rejects(storage.mutate(id, 'note', 'user', assert.fail), { code: 'LOCKED' })
+        await assert.rejects(storage.merge(draft, id, 'user'), { code: 'LOCKED' })
+        await assert.rejects(storage.fork(id, 'copy'), { code: 'LOCKED' })
+        await storage.mutate(id, 'other', 'user', (file) => writeFile(file, 'independent'))
+        assert.deepEqual(
+            storage.locks.list().map((lock) => lock.path),
+            ['note'],
+        )
+    } finally {
+        finish.resolve()
+        await pending
+    }
+    const copy = await storage.fork(id, 'copy')
+    assert.equal(await readFile(await storage.file(copy, 'note'), 'utf8'), 'saved')
+    assert.deepEqual(storage.locks.list(), [])
+})
+
+test('automatic mutations preserve task reservations and require authorized paths', async (t) => {
+    const storage = await createStorage(temporaryDirectory(t))
+    const id = await storage.create('work')
+    const task = await hold(storage.locks, 'out', 'writer')
+    await assert.rejects(() => storage.writable(id, 'other', 'writer'), { code: 'DENIED' })
+    await assert.rejects(() => storage.mutate(id, 'WORKSPACE.md', 'writer', assert.fail), { code: 'DENIED' })
+    await assert.rejects(() => storage.mutate(id, 'out/a', 'other', assert.fail), { code: 'LOCKED' })
+    await storage.mutate(id, 'note', 'writer', async (file) => {
+        assert.equal(await storage.writable(id, 'note', 'writer'), file)
+        await assert.rejects(() => storage.mutate(id, 'note', 'other', assert.fail), { code: 'LOCKED' })
+        await writeFile(file, 'text')
+    })
+    const key = await storage.recycle(id, 'note', 'writer')
+    await assert.rejects(() => storage.restore(id, key, 'out', 'user'), { code: 'LOCKED' })
+    await storage.restore(id, key, 'out', 'writer')
+    assert.equal(await readFile(await storage.file(id, 'out'), 'utf8'), 'text')
     assert.deepEqual(storage.locks.list(), [task])
 })
 
 test('moves lock both workspaces while copies permit a locked source', async (t) => {
-    const storage = createStorage(temporaryDirectory(t))
-    const id = storage.create('work')
-    const original = storage.file(id, 'source')
-    writeFileSync(original, 'asset')
+    const storage = await createStorage(temporaryDirectory(t))
+    const id = await storage.create('work')
+    const original = await storage.file(id, 'source')
+    await writeFile(original, 'asset')
     /** Move the same source after each conflicting owner leaves. */
     const move = () => storage.transfer(id, 'source', 'global', 'target', 'user', true)
     const lock = await hold(storage.locks, 'target', 'destination', 'global')
-    assert.throws(move, { code: 'LOCKED' })
+    await assert.rejects(move, { code: 'LOCKED' })
     assert.deepEqual(storage.locks.list(), [lock])
-    assert.equal(existsSync(storage.file('global', 'target')), false)
+    assert.equal(await inspect(await storage.file('global', 'target')), undefined)
     storage.locks.release('destination')
     await hold(storage.locks, 'source')
-    assert.throws(move, { code: 'LOCKED' })
-    storage.transfer(id, 'source', 'global', 'copy', 'user', false)
-    assert.equal(readFileSync(original, 'utf8'), 'asset')
+    await assert.rejects(move, { code: 'LOCKED' })
+    await storage.transfer(id, 'source', 'global', 'copy', 'user', false)
+    assert.equal(await readFile(original, 'utf8'), 'asset')
     storage.locks.release('other')
-    move()
-    assert.equal(existsSync(original), false)
-    assert.equal(readFileSync(storage.file('global', 'target'), 'utf8'), 'asset')
+    await move()
+    assert.equal(await inspect(original), undefined)
+    assert.equal(await readFile(await storage.file('global', 'target'), 'utf8'), 'asset')
     assert.deepEqual(storage.locks.list(), [])
 })
 
 test('a locked merge leaves every destination and the merge baseline unchanged', async (t) => {
-    const storage = createStorage(temporaryDirectory(t))
-    const id = storage.create('work')
-    const fork = storage.fork(id, 'draft')
-    writeFileSync(storage.file(fork, 'first'), 'one')
-    writeFileSync(storage.file(fork, 'second'), 'two')
+    const storage = await createStorage(temporaryDirectory(t))
+    const id = await storage.create('work')
+    const fork = await storage.fork(id, 'draft')
+    await writeFile(await storage.file(fork, 'first'), 'one')
+    await writeFile(await storage.file(fork, 'second'), 'two')
     const held = await hold(storage.locks, 'second')
-    assert.throws(() => storage.merge(fork, id, 'user'), { code: 'LOCKED' })
-    assert.equal(existsSync(storage.file(id, 'first')), false)
+    await assert.rejects(() => storage.merge(fork, id, 'user'), { code: 'LOCKED' })
+    assert.equal(await inspect(await storage.file(id, 'first')), undefined)
     assert.deepEqual(storage.locks.list(), [held])
     storage.locks.release('other')
-    assert.deepEqual(storage.merge(fork, id, 'user').changes.sort(), ['first', 'second'])
+    assert.deepEqual((await storage.merge(fork, id, 'user')).changes.sort(), ['first', 'second'])
     assert.deepEqual(storage.locks.list(), [])
 })
 
 test('filesystem tools reserve writes without granting explicit lock authority', async (t) => {
     const seen = []
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory: temporaryDirectory(t),
         /** Create and edit a file, then try a blocked mutation and an unauthorized lock. */
         executor: async ({ task, results }) => {
@@ -115,11 +142,11 @@ test('filesystem tools reserve writes without granting explicit lock authority',
         },
     })
     runtime.catalog.register(filesystem(runtime.storage))
-    const id = runtime.storage.create('work')
+    const id = await runtime.storage.create('work')
     const held = await hold(runtime.storage.locks, 'blocked')
-    const tid = runtime.start(id, 'Edit', ['fs.create.workspace', 'fs.write.workspace'])
+    const tid = await runtime.start(id, 'Edit', ['fs.create.workspace', 'fs.write.workspace'])
     assert.equal((await runtime.wait(tid)).status, 'accepted')
-    assert.equal(readFileSync(runtime.storage.file(id, 'note'), 'utf8'), 'after')
+    assert.equal(await readFile(await runtime.storage.file(id, 'note'), 'utf8'), 'after')
     assert.deepEqual(
         seen.slice(2).map((result) => result.code),
         ['LOCKED', 'DENIED'],

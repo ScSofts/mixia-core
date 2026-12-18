@@ -21,15 +21,16 @@ export function verification(storage: Storage): AbilityPack {
                 /** Require both source reads and the verification grant. */
                 requires: () => required,
                 /** Return the workspace digest and whether it matches the reference. */
-                execute(args, { task }) {
+                async execute(args, { task }) {
                     /** Validate an ordinary file before computing its content revision. */
                     function digest(id: string, path: unknown) {
-                        const file = storage.file(id, relativePath(path))
-                        check(inspect(file)?.isFile(), 'Expected a file')
-                        return revision(file)
+                        return storage.read(id, relativePath(path), async (file) => {
+                            check((await inspect(file))?.isFile(), 'Expected a file')
+                            return revision(file)
+                        })
                     }
-                    const hash = digest(task.workspace_id, args.path)
-                    return { hash, matches: hash === digest('global', args.reference) }
+                    const hash = await digest(task.workspace_id, args.path)
+                    return { hash, matches: hash === (await digest('global', args.reference)) }
                 },
             },
         ],

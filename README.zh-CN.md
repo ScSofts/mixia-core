@@ -203,7 +203,7 @@ import { sharing } from 'mixia-share'
 import { openAI } from 'mixia-openai'
 
 const model = 'gpt-4.1-mini'
-const runtime = createRuntime({
+const runtime = await createRuntime({
     directory: '.mixia/workspaces',
     model,
     models: { [model]: openAI() },
@@ -215,10 +215,10 @@ runtime.catalog.register(verification(runtime.storage))
 runtime.catalog.register(sharing(runtime.storage))
 
 if (!runtime.storage.list().includes('demo')) {
-    runtime.storage.create('demo')
+    await runtime.storage.create('demo')
 }
 
-const tid = runtime.start(
+const tid = await runtime.start(
     'demo',
     'Summarize the project files and record key findings in WORKSPACE.md.',
     ['fs.list.workspace', 'fs.read.workspace'],
@@ -243,7 +243,7 @@ Mixia 致力于提供清晰、可审计的信任边界：
 - **运行时边界而非操作系统沙箱**：路径检查会拦截目录穿越、绝对路径、非法文件名以及符号链接/联接点逃逸，锁、互斥与能力校验保护经由 Mixia 执行的全部操作；但外部宿主进程仍可直接访问磁盘，因此请妥善保管 `$DATA_DIR` 且勿加载不受信任的能力包。
 - **本地私有持久化**：历史日志（`history/`）和会话检查点（`workspaces/.runtime/`）以受限权限（`0o700`/`0o600`）明文存储。恢复会话仅将 Kernel 历史带入新任务树，不会重放未完成调用或自动恢复旧权限。
 - **纯本地无头运行**：CLI 不开启任何网络监听端口，且默认禁用 Shell 与脚本执行能力包。
-- **运行特性说明**：取消与超时依赖协作式工具实现；在途模型请求可能在用量回传前略微超出 Token/费用预算；本地工作区快照、合并与文件操作为同步执行。
+- **运行特性说明**：取消与超时依赖协作式工具实现；在途模型请求可能在用量回传前略微超出 Token/费用预算；私有日志与检查点仍采用同步持久化。创建运行时、启动 Kernel、加载配置和执行工作区 I/O 时请使用 `await`。独立文件操作可并发进行，分支快照和合并会独占相关工作区直至清理结束。
 
 ---
 

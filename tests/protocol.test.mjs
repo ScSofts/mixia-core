@@ -10,9 +10,9 @@ import { encode, RPC_ERRORS } from '../packages/mixia-cli/dist/protocol/messages
 import { temporaryDirectory } from './fixture.mjs'
 
 /** Collect decoded JSON-RPC lines emitted by the protocol receiver. */
-function collectSession(t) {
-    const runtime = createRuntime({ directory: temporaryDirectory(t) })
-    const api = createApi(runtime, 'work')
+async function collectSession(t) {
+    const runtime = await createRuntime({ directory: temporaryDirectory(t) })
+    const api = await createApi(runtime, 'work')
     const sent = []
     /** Validate wire encoding and store the parsed payload for assertions. */
     const send = (message) => sent.push(JSON.parse(encode(message)))
@@ -64,7 +64,7 @@ function createReader(output) {
 }
 
 test('JSON-RPC 2.0 envelopes, heartbeat, notifications, batches and error codes', async (t) => {
-    const { receiver, sent } = collectSession(t)
+    const { receiver, sent } = await collectSession(t)
 
     receiver.receive('{"jsonrpc":"2.0","id":"hb-1","method":"server.heartbeat"}')
     const heartbeat = sent.pop()
@@ -81,6 +81,8 @@ test('JSON-RPC 2.0 envelopes, heartbeat, notifications, batches and error codes'
     receiver.receive('{"jsonrpc":"2.0","method":"workspace.create","params":{"workspace_id":"notify-ws"}}')
     receiver.receive('{"jsonrpc":"2.0","method":"unknown.method"}')
     receiver.receive('[{"jsonrpc":"2.0","method":"server.heartbeat"}]')
+    assert.equal(sent.length, 0)
+    await receiver.settle()
     assert.equal(sent.length, 0)
 
     receiver.receive(
@@ -126,7 +128,7 @@ test('JSON-RPC 2.0 envelopes, heartbeat, notifications, batches and error codes'
 
 test('cli streams runtime.event notifications and serves concurrent heartbeat during task.wait', async (t) => {
     const deliverable = { summary: 'done', artifacts: [], verification: [], remaining_issues: [] }
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory: temporaryDirectory(t),
         /** Request a user-approved ability on round 1, then submit the deliverable. */
         executor: async ({ task }) => {

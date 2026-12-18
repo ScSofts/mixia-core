@@ -8,8 +8,8 @@ export function lockTools(storage: Storage) {
             'lock',
             'Reserve a file or directory tree across calls. Mutations also lock their targets automatically.',
             { timeout: num.optional() },
-            (a, id, p, c) => {
-                storage.writablePathCheck(id, p)
+            async (a, id, p, c) => {
+                await storage.writablePathCheck(id, p)
                 const wait = a.timeout ?? c.lockTimeout
                 const timeout = num.parse(wait)
                 return storage.locks.acquire(id, p, c.task.tid, Math.min(timeout, c.lockTimeout), c.signal)

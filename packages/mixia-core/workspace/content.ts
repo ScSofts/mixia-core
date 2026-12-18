@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { offsetSchema, textEditSchema, validate, viewDefaults, type ViewPolicy } from '../schema.js'
-import * as fs from 'node:fs'
+import * as fs from 'node:fs/promises'
 import { check } from '../common.js'
 import { countLines, decodeUtf8, isContinuation, sliceBuffer } from '../shared/slice.js'
 import { inspect } from './paths.js'
@@ -25,15 +25,15 @@ function offset(value: unknown, max: number) {
 }
 
 /** Read a complete UTF-8 file up to maxBytes along with its SHA-256 revision and byte size. */
-export function readText(file: string, maxBytes: number = viewDefaults.max_file_bytes) {
-    const stat = inspect(file)
+export async function readText(file: string, maxBytes: number = viewDefaults.max_file_bytes) {
+    const stat = await inspect(file)
     check(stat && stat.isFile(), 'Expected file')
     check(
         stat.size <= maxBytes,
         `File exceeds ${maxBytes} bytes; pass offset for chunked reads or use share.copy`,
         'LIMIT',
     )
-    const data = fs.readFileSync(file)
+    const data = await fs.readFile(file)
     return {
         content: decodeUtf8(data),
         revision: contentRevision(data),
@@ -42,11 +42,11 @@ export function readText(file: string, maxBytes: number = viewDefaults.max_file_
 }
 
 /** Return a bounded UTF-8 excerpt, its next byte offset and the complete file revision. */
-export function readChunk(file: string, start: unknown = 0, policy: TextBounds = viewDefaults) {
-    const stat = inspect(file)
+export async function readChunk(file: string, start: unknown = 0, policy: TextBounds = viewDefaults) {
+    const stat = await inspect(file)
     check(stat && stat.isFile(), 'Expected file')
     const at = offset(start, stat.size)
-    const { data, revision, size } = scanFile(file, at, policy.max_bytes + 4)
+    const { data, revision, size } = await scanFile(file, at, policy.max_bytes + 4)
     const slice = sliceBuffer(data, 0, policy.max_bytes, policy.max_lines)
     return {
         content: slice.content,
@@ -58,17 +58,22 @@ export function readChunk(file: string, start: unknown = 0, policy: TextBounds =
 }
 
 /** Apply a revision-checked replacement, append or byte-range edit atomically. */
-export function edit(file: string, input: Record<string, unknown>, policy: TextBounds = viewDefaults) {
+export async function edit(
+    file: string,
+    input: Record<string, unknown>,
+    policy: TextBounds = viewDefaults,
+    signal?: AbortSignal,
+) {
     const args = validate(textEditSchema, input, 'edit')
     const text = bounded(args.content, policy)
-    check(inspect(file)?.isFile(), 'Expected existing file')
-    const data = fs.readFileSync(file)
+    check((await inspect(file))?.isFile(), 'Expected existing file')
+    const data = await fs.readFile(file)
     check(contentRevision(data) === args.revision, 'Stale file revision', 'CONFLICT')
     const mode = args.mode ?? 'replace'
     const start = mode === 'append' ? data.length : mode === 'range' ? offset(args.start, data.length) : 0
     const end = mode === 'range' ? offset(args.end, data.length) : data.length
     check(start <= end && !isContinuation(data[start]) && !isContinuation(data[end]), 'Invalid UTF-8 range')
     const output = Buffer.concat([data.subarray(0, start), Buffer.from(text), data.subarray(end)])
-    atomic(file, output)
+    await atomic(file, output, signal)
     return { revision: contentRevision(output) }
 }

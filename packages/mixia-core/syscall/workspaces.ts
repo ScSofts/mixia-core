@@ -32,7 +32,8 @@ export function createWorkspaceCalls(
     }
 
     /** Copy the selected workspace and record the new owner. */
-    const fork = (tid: string, workspace: string, id: string) => track(tid, storage.fork(workspace, id))
+    const fork = async (tid: string, workspace: string, id: string, signal: AbortSignal) =>
+        track(tid, await storage.fork(workspace, id, signal))
 
     /** Verify that a kernel owns the referenced fork and return its validated ID. */
     function ownedFork(tid: string, value: unknown) {
@@ -43,9 +44,10 @@ export function createWorkspaceCalls(
 
     /** Handle knowledge reads, enforce kernel-only operations and forward other calls. */
     const call: Call = (s, name, a) => {
+        const signal = s.controller.signal
         const { workspace_id: workspace, tid, parent_tid } = s.task
         if (name === 'knowledge-read') {
-            return readDocument(storage.file(workspace, knowledge), a.offset)
+            return storage.read(workspace, knowledge, (file) => readDocument(file, a.offset))
         }
         if (protocol.some((t) => t.name === name) && !name.startsWith('ability-')) {
             throw new Error('Use structured response for ' + name)
@@ -60,16 +62,16 @@ export function createWorkspaceCalls(
                 return structuredClone(s.todos)
             case 'knowledge-update': {
                 const edit = validate(textEditSchema, a, name)
-                return storage.update(workspace, edit.revision, edit.content, edit, tid)
+                return storage.update(workspace, edit.revision, edit.content, edit, tid, signal)
             }
             case 'workspace-create':
-                return storage.create(string(a.id))
+                return storage.create(string(a.id), signal)
             case 'workspace-list':
                 return storage.list()
             case 'workspace-fork':
-                return fork(tid, workspace, string(a.id))
+                return fork(tid, workspace, string(a.id), signal)
             case 'fork-knowledge':
-                return readDocument(storage.file(ownedFork(tid, a.id), knowledge), a.offset)
+                return storage.read(ownedFork(tid, a.id), knowledge, (file) => readDocument(file, a.offset))
             case 'workspace-merge':
                 return storage.merge(
                     ownedFork(tid, a.id),
@@ -81,6 +83,7 @@ export function createWorkspaceCalls(
                               destination: string(a.destination),
                           }
                         : undefined,
+                    signal,
                 )
         }
 

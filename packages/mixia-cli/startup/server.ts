@@ -7,12 +7,12 @@ import { chatCompletions, openAI } from 'mixia-openai'
 import { readEnvironment } from './arguments.js'
 
 /** Construct the configured runtime, adopt existing workspaces and register trusted packs. */
-export function createServer(config: Configuration) {
+export async function createServer(config: Configuration) {
     const { prices, apiKey } = readEnvironment()
     const provider = config.endpoint
         ? chatCompletions({ endpoint: config.endpoint, apiKey, prices })
         : openAI({ prices })
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory: config.paths.workspaces,
         persist: config.persist,
         context: config.context,
@@ -26,7 +26,9 @@ export function createServer(config: Configuration) {
         limits: config.limits,
         generation: config.generation,
     })
-    config.workspaces.forEach(runtime.storage.adopt)
+    for (const id of config.workspaces) {
+        await runtime.storage.adopt(id)
+    }
     runtime.catalog.register(filesystem(runtime.storage, config.context?.view))
     runtime.catalog.register(sharing(runtime.storage))
     runtime.catalog.register(verification(runtime.storage))

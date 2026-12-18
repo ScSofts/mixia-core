@@ -205,7 +205,7 @@ Workers can send discoveries to their parent for a kernel to record.
 
 1. Read the document and revision.
 2. Prepare changes outside the mutex.
-3. Acquire the mandatory mutex through the runtime.
+3. Acquire the document write lock as the runtime mutex.
 4. Verify the expected revision.
 5. Commit atomically if the revision matches.
 6. Release the mutex on success or failure.
@@ -271,7 +271,7 @@ and per-call limits.
 
 All ordinary filesystem mutations in a runtime require exclusive path reservations.
 Authorization and path isolation apply independently. A lock confers no ability and
-children never inherit it. Authorized readers can continue while a writer holds a lock.
+children never inherit it. Readers can continue under ordinary write locks.
 
 | Mutation | Required reservation |
 |---|---|
@@ -287,11 +287,11 @@ either acquisition order, while `output` and sibling paths remain independent.
 A conflict returns `LOCKED` before any partial acquisition or mutation. Release
 operation locks on success or failure without dropping the caller's longer-lived locks.
 
-Trusted packs can use `storage.mutate(id, path, owner, run)` for a single checked
-write. For multiple paths use `storage.locks.withWrites(owner, scopes, run)` and
-resolve each ordinary target through `storage.writable` inside the callback.
-An unreserved target now returns `DENIED`. Complete all writes before returning
-or settling the callback promise. Only explicit task locks publish path events.
+Await `storage.read` and `storage.mutate` for checked file operations. For multiple
+targets await `storage.locks.withWrites` and await `storage.writable` inside the
+callback. Unreserved targets return `DENIED`. Locks remain until the callback settles.
+Fork and merge exclude active I/O across affected trees, including directory swaps.
+Only explicit task locks publish path events.
 
 Use `fs.lock` to hold a path across calls. It supports cancellable waiting with a
 timeout. Release it with `fs.unlock` or on task submission or termination after

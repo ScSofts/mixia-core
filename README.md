@@ -203,7 +203,7 @@ import { sharing } from 'mixia-share'
 import { openAI } from 'mixia-openai'
 
 const model = 'gpt-4.1-mini'
-const runtime = createRuntime({
+const runtime = await createRuntime({
     directory: '.mixia/workspaces',
     model,
     models: { [model]: openAI() },
@@ -215,10 +215,10 @@ runtime.catalog.register(verification(runtime.storage))
 runtime.catalog.register(sharing(runtime.storage))
 
 if (!runtime.storage.list().includes('demo')) {
-    runtime.storage.create('demo')
+    await runtime.storage.create('demo')
 }
 
-const tid = runtime.start(
+const tid = await runtime.start(
     'demo',
     'Summarize the project files and record key findings in WORKSPACE.md.',
     ['fs.list.workspace', 'fs.read.workspace'],
@@ -243,7 +243,7 @@ Mixia is engineered for explicit, auditable trust boundaries:
 - **Runtime enforcement, not an OS sandbox**: Path resolution rejects directory traversal, absolute paths, non-portable names, and symlink/junction escapes—and locks, mutexes, and grants govern all operations through Mixia. External host processes can bypass them, so keep `$DATA_DIR` private and do not install untrusted packs.
 - **Private persistence**: History journals (`history/`) and session checkpoints (`workspaces/.runtime/`) are stored as plaintext JSON Lines/JSON files with restricted permissions (`0o700`/`0o600`). Resuming a session carries kernel history into a fresh task tree without replaying in-flight calls or restoring prior grants.
 - **Headless & local-only**: The CLI opens no network listening sockets and disables shell and script execution packs by default.
-- **Operational caveats**: Cancellation and timeouts rely on cooperative tools, in-flight model requests may overshoot token/cost budgets until usage is reported, and local workspace snapshot/merge/file operations run synchronously.
+- **Operational caveats**: Cancellation and timeouts rely on cooperative tools, in-flight model requests may overshoot token/cost budgets until usage is reported, and private journals and checkpoints still use synchronous persistence. Await runtime creation, kernel startup, configuration loading and all workspace I/O. Independent file operations can overlap. Fork and merge reserve the participating trees until cleanup finishes.
 
 ---
 

@@ -73,7 +73,8 @@ effective authority.
 Implemented local workspaces, shared global storage, path checks, write locks and
 kernel-only document updates with revision checks. Forks retain a common ancestor.
 After a successful merge, the next merge in the same direction uses the last merged
-source tree as its baseline. Locks coordinate callers within one runtime.
+source tree as its baseline. Promise-based workspace I/O keeps the event loop
+available during transfers and snapshots. Locks coordinate callers within one runtime.
 
 **Acceptance criterion:** Multiple kernels share files safely and detect conflicting
 updates without losing changes.
@@ -279,8 +280,8 @@ Keep credentials and private transcripts out of the verification notes.
 
 Evaluate [context compression and recall](design/compression.md) on long sessions
 before introducing model-generated summaries. Other
-candidate work includes reducing delays during large filesystem operations
-and publishing machine-readable schemas for client integrations.
+candidate work includes measuring responsiveness during large transfers, evaluating
+asynchronous private journal persistence and publishing machine-readable schemas for client integrations.
 Any graphical views belong in a separate client.
 
 ### 4. Continue phase 9

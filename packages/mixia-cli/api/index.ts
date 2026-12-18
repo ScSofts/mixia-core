@@ -5,10 +5,10 @@ import { storageMethods } from './storage.js'
 import { serverMethods } from './server.js'
 
 /** Register the server's methods and provide cleanup for kernels started by this client. */
-export function createApi(runtime: Runtime, initial: string) {
+export async function createApi(runtime: Runtime, initial: string) {
     const { storage } = runtime
     if (!storage.list().includes(initial)) {
-        storage.create(initial)
+        await storage.create(initial)
     }
     const tasks = taskMethods(runtime, initial)
     const methods = {

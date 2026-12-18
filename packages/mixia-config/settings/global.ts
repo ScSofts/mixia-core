@@ -13,9 +13,9 @@ const update = 'config.global.update'
 /** Expose scoped read and revision-checked update tools for global agent settings. */
 export function globalSettings(config: Configuration): AbilityPack {
     /** Select only model, skills and generation settings for the authorized worker. */
-    function snapshot() {
-        const file = resolvePath(config.paths.root, 'config.toml')
-        const { revision: version, content: source } = documentAt(file)
+    async function snapshot() {
+        const file = await resolvePath(config.paths.root, 'config.toml')
+        const { revision: version, content: source } = await documentAt(file)
         const values = decode(globalSchema, source, 'config.toml')
         const settings = {
             revision: version,
@@ -28,10 +28,10 @@ export function globalSettings(config: Configuration): AbilityPack {
     }
 
     /** Validate the patch and current revision before atomically saving TOML changes. */
-    function apply(args: Args) {
+    async function apply(args: Args, signal: AbortSignal) {
         bounded(JSON.stringify(args))
         const change = validate(changeSchema, args, 'config.global.update')
-        const { file, source, values, settings } = snapshot()
+        const { file, source, values, settings } = await snapshot()
         check(change.revision === settings.revision, 'Global settings changed', 'CONFLICT')
         if (change.model !== undefined) {
             values.model = change.model
@@ -63,9 +63,22 @@ export function globalSettings(config: Configuration): AbilityPack {
             'Could not preserve global settings',
             'CONFIG',
         )
-        check(revision(file) === settings.revision, 'Global settings changed', 'CONFLICT')
-        atomic(file, content)
+        check((await revision(file)) === settings.revision, 'Global settings changed', 'CONFLICT')
+        await atomic(file, content, signal)
         return { revision: contentRevision(content), restart_required: true }
+    }
+
+    let writing = false
+
+    /** Keep revision checks and replacement exclusive across awaited settings I/O. */
+    async function updateSettings(args: Args, { signal }: { signal: AbortSignal }) {
+        check(!writing, 'Global settings busy', 'LOCKED')
+        writing = true
+        try {
+            return await apply(args, signal)
+        } finally {
+            writing = false
+        }
     }
 
     return {
@@ -86,7 +99,7 @@ export function globalSettings(config: Configuration): AbilityPack {
                 /** Require permission to inspect global agent settings. */
                 requires: () => [read],
                 /** Return saved agent settings without host connection details. */
-                execute: () => snapshot().settings,
+                execute: async () => (await snapshot()).settings,
             },
             {
                 name: update,
@@ -97,7 +110,7 @@ export function globalSettings(config: Configuration): AbilityPack {
                 grants: [[read, update]],
                 /** Require both read and update grants for a revision-checked write. */
                 requires: () => [read, update],
-                execute: apply,
+                execute: updateSettings,
             },
         ],
     }

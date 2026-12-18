@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { createRuntime } from 'mixia-core'
 import { filesystem } from 'mixia-fs'
 import { z } from 'zod'
@@ -81,7 +81,7 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         return done
     }
 
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory: temporaryDirectory(t),
         /** Run scripted rounds asserting tool-result limiting and view syscall behavior. */
         executor: async ({ task, results }) => step(task, results),
@@ -105,9 +105,9 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         ],
     })
 
-    const workspace = runtime.storage.create('work')
-    writeFileSync(runtime.storage.file(workspace, 'big.ts'), body)
-    const tid = runtime.start(workspace, 'inspect big file', ['fs.read.workspace', 'bulk.dump'])
+    const workspace = await runtime.storage.create('work')
+    await writeFile(await runtime.storage.file(workspace, 'big.ts'), body)
+    const tid = await runtime.start(workspace, 'inspect big file', ['fs.read.workspace', 'bulk.dump'])
     const outcome = await runtime.wait(tid)
     assert.equal(outcome.status, 'accepted', outcome.error)
 })
@@ -183,7 +183,7 @@ test('persisted views reload after RAM cache eviction, honor revocation, isolate
         return { ...done, accept: [workerTid] }
     }
 
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory,
         persist: true,
         context: { view: { max_bytes: 256, max_lines: 50, max_store_bytes: 900 } },
@@ -191,13 +191,13 @@ test('persisted views reload after RAM cache eviction, honor revocation, isolate
         executor: async ({ task, results }) => runTurn(runtime, task, results),
     })
     registerProbe(runtime)
-    runtime.storage.create('work')
+    await runtime.storage.create('work')
 
-    const tid = runtime.start('work', 'persist views', ['probe.read'])
+    const tid = await runtime.start('work', 'persist views', ['probe.read'])
     const outcome = await runtime.wait(tid)
     assert.equal(outcome.status, 'accepted', outcome.error)
 
-    const reopened = createRuntime({
+    const reopened = await createRuntime({
         directory,
         persist: true,
         context: { view: { max_bytes: 256, max_lines: 50, max_store_bytes: 900 } },
@@ -212,8 +212,8 @@ test('persisted views reload after RAM cache eviction, honor revocation, isolate
     })
     registerProbe(reopened)
 
-    const client = createApi(reopened, 'work')
-    const resumed = client.dispatch('session.resume', {
+    const client = await createApi(reopened, 'work')
+    const resumed = await client.dispatch('session.resume', {
         tid,
         prompt: 'inspect prior view',
         abilities: ['probe.read'],

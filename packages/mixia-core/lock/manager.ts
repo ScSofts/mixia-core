@@ -1,3 +1,4 @@
+import { createActivity } from './activity.js'
 import { notifyAll } from '../shared/values.js'
 import { check, runtimeError } from '../common.js'
 import type { Publish } from '../event/stream.js'
@@ -24,6 +25,7 @@ export interface FileLock extends WriteScope {
 
 /** Coordinate exclusive path writers and cancellable waiters within this runtime. */
 export function createLocks(publish: Publish) {
+    const activity = createActivity()
     const locks = new Map<FileLock, 'task' | 'operation'>()
     const waiters = new Set<() => void>()
 
@@ -46,23 +48,23 @@ export function createLocks(publish: Publish) {
         )
     }
 
-    /** Detect overlaps with another owner's reservation in the same workspace. */
-    function conflict(workspace: string, path: string, owner: string) {
+    /** Exclude other owners and prevent concurrent calls sharing one owner from racing. */
+    function conflict(workspace: string, path: string, owner: string, starting = false) {
         const target = canonical(path)
         return [...locks.keys()].some((lock) => {
             const held = canonical(lock.path)
             return (
                 lock.workspace_id === workspace &&
-                lock.owner_tid !== owner &&
+                (lock.owner_tid !== owner || (starting && locks.get(lock) === 'operation')) &&
                 (covers(held, target) || covers(target, held))
             )
         })
     }
 
     /** Preserve the conflict code for other writers while rejecting unreserved targets separately. */
-    function available(workspace: string, path: string, owner: string) {
+    function available(workspace: string, path: string, owner: string, starting = false) {
         relativePath(path)
-        check(!conflict(workspace, path, owner), 'Locked path ' + path, 'LOCKED')
+        check(!conflict(workspace, path, owner, starting), 'Locked path ' + path, 'LOCKED')
     }
 
     /** Require an owned reservation on the target or an ancestor, never just a child. */
@@ -84,34 +86,33 @@ export function createLocks(publish: Publish) {
      * cannot discard an overlapping task lock. Only explicit locks emit path events.
      * A returned promise must settle only after all writes have stopped.
      */
-    function withWrites<T>(owner: string, scopes: readonly WriteScope[], run: () => T): T
-    /** Hold the reservations through synchronous failure or asynchronous cleanup. */
-    function withWrites(owner: string, scopes: readonly WriteScope[], run: () => unknown) {
+    async function reserve<T>(owner: string, scopes: readonly WriteScope[], run: () => T) {
         const acquired_at = Date.now()
         const pending = scopes.map(({ workspace_id, path }) => {
-            available(workspace_id, path, owner)
+            available(workspace_id, path, owner, true)
             return { workspace_id, path, owner_tid: owner, acquired_at }
         })
         pending.forEach((lock) => locks.set(lock, 'operation'))
-
-        /** Drop only this call's records before waking conflicting waiters. */
-        function finish() {
+        try {
+            return await run()
+        } finally {
             pending.forEach((lock) => locks.delete(lock))
             notifyAll(waiters)
         }
+    }
 
-        let result: unknown
-        try {
-            result = run()
-        } catch (error) {
-            finish()
-            throw error
-        }
-        if (result instanceof Promise) {
-            return result.finally(finish)
-        }
-        finish()
-        return result
+    /** Share workspace access with independent operations until each write has settled. */
+    function withWrites<T>(owner: string, scopes: readonly WriteScope[], run: () => T) {
+        return activity(
+            scopes.map((scope) => scope.workspace_id),
+            false,
+            () => reserve(owner, scopes, run),
+        )
+    }
+
+    /** Keep both trees stable while a snapshot is computed and its write set is committed. */
+    function snapshot<T>(ids: string[], run: (write: typeof reserve) => T) {
+        return activity(ids, true, () => run(reserve))
     }
 
     /** Wait for an exclusive lock or reject on cancellation or timeout. */
@@ -180,6 +181,9 @@ export function createLocks(publish: Publish) {
     return {
         writable,
         withWrites,
+        snapshot,
+        /** Keep a read of the current tree independent of file write locks. */
+        reading: <T>(id: string, run: () => T) => activity([id], false, run),
         acquire,
         release,
         /** Return detached reservations, optionally scoped to a workspace. */

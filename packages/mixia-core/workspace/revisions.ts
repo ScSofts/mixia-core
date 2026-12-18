@@ -1,4 +1,4 @@
-import * as fs from 'node:fs'
+import * as fs from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { uuid } from '../common.js'
@@ -7,15 +7,15 @@ import { uuid } from '../common.js'
 export const contentRevision = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
 
 /** Decode a document and derive its revision from the same bytes. */
-export function documentAt(file: string) {
-    const data = fs.readFileSync(file)
+export async function documentAt(file: string) {
+    const data = await fs.readFile(file)
     return { content: data.toString('utf8'), revision: contentRevision(data) }
 }
 
 /** Collect a bounded window while computing the full revision in one sequential pass. */
-export function scanFile(file: string, offset: number, length: number) {
+export async function scanFile(file: string, offset: number, length: number) {
     const hash = createHash('sha256')
-    const fd = fs.openSync(file, 'r')
+    const fd = await fs.open(file, 'r')
     const block = Buffer.allocUnsafe(65536)
     const window = Buffer.alloc(length)
     let position = 0
@@ -29,10 +29,12 @@ export function scanFile(file: string, offset: number, length: number) {
         }
     }
     try {
-        for (let count = fs.readSync(fd, block); count; count = fs.readSync(fd, block)) {
+        let { bytesRead: count } = await fd.read(block)
+        while (count) {
             hash.update(block.subarray(0, count))
             collect(count)
             position += count
+            count = (await fd.read(block)).bytesRead
         }
         return {
             revision: hash.digest('hex'),
@@ -40,21 +42,20 @@ export function scanFile(file: string, offset: number, length: number) {
             size: position,
         }
     } finally {
-        fs.closeSync(fd)
+        await fd.close()
     }
 }
 /** Return the file revision without retaining a content window. */
-export const revision = (file: string) => scanFile(file, 0, 0).revision
+export const revision = async (file: string) => (await scanFile(file, 0, 0)).revision
 
 /** Replace a file with a private sibling temporary file and clean up after failure. */
-export function atomic(file: string, content: string | Buffer) {
+export async function atomic(file: string, content: string | Buffer, signal?: AbortSignal) {
     const temp = join(dirname(file), '.' + uuid())
-    fs.writeFileSync(temp, content, { flag: 'wx', mode: 0o600 })
+    await fs.writeFile(temp, content, { flag: 'wx', mode: 0o600 })
     try {
-        fs.renameSync(temp, file)
+        signal?.throwIfAborted()
+        await fs.rename(temp, file)
     } finally {
-        if (fs.existsSync(temp)) {
-            fs.unlinkSync(temp)
-        }
+        await fs.rm(temp, { force: true })
     }
 }

@@ -12,7 +12,7 @@ export function createTaskCalls(
     publish: Publish,
     start: (s: State) => void,
     stop: (s: State) => Promise<void>,
-    spawn: (a: Assignment, p: State) => State,
+    spawn: (a: Assignment, p: State) => Promise<State>,
 ) {
     /** Deliver mail to a parent or direct child and reopen a submitted child for revision. */
     function send(s: State, tid: string, prompt: string) {
@@ -40,8 +40,8 @@ export function createTaskCalls(
     }
     const calls: Record<string, (s: State, a: Args) => unknown> = {
         /** Delegate a child and track the new work item for a kernel. */
-        spawn(s, a) {
-            const child = spawn(validate(assignmentSchema, a, 'spawn'), s)
+        async spawn(s, a) {
+            const child = await spawn(validate(assignmentSchema, a, 'spawn'), s)
             if (!s.task.parent_tid) {
                 s.todos.push({ text: child.task.prompt, tid: child.task.tid, done: false })
             }
