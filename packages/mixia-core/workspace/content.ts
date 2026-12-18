@@ -1,8 +1,16 @@
 import { z } from 'zod'
-import { offsetSchema, textEditSchema, validate, viewDefaults, type ViewPolicy } from '../schema.js'
+import {
+    offsetSchema,
+    textEditSchema,
+    textReadFields,
+    validate,
+    viewDefaults,
+    type ViewPolicy,
+} from '../schema.js'
+import type { Args } from '../contracts.js'
 import * as fs from 'node:fs/promises'
 import { check } from '../common.js'
-import { countLines, decodeUtf8, isContinuation, sliceBuffer } from '../shared/slice.js'
+import { boundedPage, countLines, isContinuation, sliceBuffer } from '../shared/slice.js'
 import { inspect } from './paths.js'
 import { atomic, contentRevision, scanFile } from './revisions.js'
 
@@ -24,37 +32,45 @@ function offset(value: unknown, max: number) {
     return validate(offsetSchema.max(max), value, 'byte offset')
 }
 
-/** Read a complete UTF-8 file up to maxBytes along with its SHA-256 revision and byte size. */
-export async function readText(file: string, maxBytes: number = viewDefaults.max_file_bytes) {
-    const stat = await inspect(file)
-    check(stat && stat.isFile(), 'Expected file')
-    check(
-        stat.size <= maxBytes,
-        `File exceeds ${maxBytes} bytes; pass offset for chunked reads or use share.copy`,
-        'LIMIT',
-    )
-    const data = await fs.readFile(file)
-    return {
-        content: decodeUtf8(data),
-        revision: contentRevision(data),
-        size: data.length,
-    }
+/** Read the first bounded UTF-8 page. Continue with readChunk at the returned byte offset. */
+export function readText(file: string, maxBytes: number = viewDefaults.max_bytes) {
+    return readChunk(file, 0, { max_bytes: maxBytes, max_lines: viewDefaults.max_lines })
 }
 
-/** Return a bounded UTF-8 excerpt, its next byte offset and the complete file revision. */
-export async function readChunk(file: string, start: unknown = 0, policy: TextBounds = viewDefaults) {
+/**
+ * Read at most one page, respecting both byte and line budgets. A partial byte
+ * read has a whole-file revision only when cached or explicitly requested. The next
+ * byte offset always advances unless this call has reached the end of the file.
+ */
+export async function readChunk(
+    file: string,
+    start: unknown = 0,
+    policy: TextBounds & Partial<Pick<ViewPolicy, 'max_file_bytes'>> = viewDefaults,
+    includeRevision?: boolean,
+) {
     const stat = await inspect(file)
     check(stat && stat.isFile(), 'Expected file')
     const at = offset(start, stat.size)
-    const { data, revision, size } = await scanFile(file, at, policy.max_bytes + 4)
-    const slice = sliceBuffer(data, 0, policy.max_bytes, policy.max_lines)
+    const limit = Math.min(policy.max_bytes, policy.max_file_bytes ?? policy.max_bytes)
+    check(limit > 0, 'Expected a positive page size', 'LIMIT')
+    const { data, revision, size } = await scanFile(file, at, limit, includeRevision)
+    const slice = sliceBuffer(data, 0, limit, policy.max_lines, at + data.length < size)
+    const next = at + slice.nextOffset
+    check(next > at || next === size, 'Byte limit cannot fit one UTF-8 character', 'LIMIT')
     return {
         content: slice.content,
         offset: at,
-        next: at + slice.nextOffset,
-        truncated: at + slice.nextOffset < size,
-        revision,
+        next,
+        truncated: next < size,
+        ...(revision === undefined ? {} : { revision }),
+        size,
     }
+}
+
+/** Apply the same pagination and revision options to ordinary files and shared knowledge. */
+export async function readPage(file: string, args: Args, policy: ViewPolicy) {
+    const include = validate(textReadFields.include_revision, args.include_revision, 'include_revision')
+    return { ...(await readChunk(file, args.offset, policy, include)), [boundedPage]: true }
 }
 
 /** Apply a revision-checked replacement, append or byte-range edit atomically. */

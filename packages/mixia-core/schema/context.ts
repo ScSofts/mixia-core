@@ -13,7 +13,7 @@ export const contextDefaults = {
     max_levels: 2,
 } as const
 
-/** Define default inline tool-result limits, RAM cache budget and safe UTF-8 file read cap. */
+/** Define default inline tool-result limits, RAM cache budget and additional UTF-8 page ceiling. */
 export const viewDefaults = {
     max_bytes: 8192,
     max_lines: 300,

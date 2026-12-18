@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { check, uuid } from '../common.js'
 import { relativePath, knowledge, resolvePath, inspect, protectedSetting } from './paths.js'
 import { validateTree } from './tree.js'
+import { changing } from './revision-cache.js'
 import type { Directory } from './directory.js'
 import type { Locks } from '../lock/manager.js'
 
@@ -33,9 +34,10 @@ export function createFiles({ file, internal, root }: Directory, locks: Locks) {
 
     /** Reserve one ordinary path and keep its checked absolute location scoped to the mutation. */
     function mutate<T>(id: string, path: string, owner: string, run: (target: string) => T) {
-        return locks.withWrites(owner, [{ workspace_id: id, path }], async () =>
-            run(await writable(id, path, owner)),
-        )
+        return locks.withWrites(owner, [{ workspace_id: id, path }], async () => {
+            const target = await writable(id, path, owner)
+            return changing([target], () => run(target))
+        })
     }
 
     /** Prevent transfers and recovery from overwriting existing entries. */
@@ -66,9 +68,9 @@ export function createFiles({ file, internal, root }: Directory, locks: Locks) {
                 await validateTree(await root(src), path)
                 signal?.throwIfAborted()
                 if (move) {
-                    return fs.rename(from, to)
+                    return changing([from, to], () => fs.rename(from, to))
                 }
-                await copyTree(from, to)
+                await changing([to], () => copyTree(from, to))
             }),
         )
     }

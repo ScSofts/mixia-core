@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import { uuid } from '../common.js'
 import { resolvePath } from './paths.js'
+import { changing } from './revision-cache.js'
 
 /** Promote the staged tree and restore the previous destination if promotion fails. */
 async function swap(stage: string, destination: string) {
@@ -63,7 +64,7 @@ export async function applyMerge(
             await install(path)
         }
         signal?.throwIfAborted()
-        await swap(stage, destination)
+        await changing([destination], () => swap(stage, destination))
     } finally {
         await fs.rm(stage, { force: true, recursive: true })
     }

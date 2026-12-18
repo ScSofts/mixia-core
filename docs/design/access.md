@@ -227,9 +227,7 @@ absolute paths, and escapes through filesystem links.
 
 ### 9.2 Content limits & tool-result views
 
-All inline tool results, `view-*` responses, optional chunked reads and text writes
-are governed by `[context.view]` (default **300 lines or 8,192 UTF-8 bytes per call**,
-whichever limit comes first):
+`context.view` limits inline content to 300 lines or 8,192 UTF-8 bytes by default.
 
 - Every tool call receives a unique runtime-issued UUIDv7 `call_id`. The runtime
   stores the full normalized output in the task's private `ViewStore` (backed by a
@@ -241,10 +239,12 @@ whichever limit comes first):
   `max_lines`/`max_bytes`), `view-search` (literal search), and `view-match`
   (line-scoped regex match). Every `view-*` call enforces task isolation and
   rechecks revoked grants.
-- `fs.read` (and `knowledge-read` / `fork-knowledge`) reads full UTF-8 files up to
-  `max_file_bytes` (default 2 MiB) so agents can search or regex-match them via
-  `view-*`, while still accepting an optional byte `offset` for lightweight chunked
-  reads without buffering the entire file.
+- `fs.read`, `knowledge-read` and `fork-knowledge` read one page. An omitted offset
+  starts at byte zero. While `truncated`, pass `next` as `offset`. Each view contains
+  only its page. Both byte and line limits apply, preserving UTF-8 boundaries.
+- Whole-file SHA-256 revisions accompany complete byte reads. Partial reads reuse a
+  known digest or omit it. Request `include_revision: true` for edits. It can scan
+  the file once. `fs.stat` hashes by default. Pass `include_revision: false` for metadata alone.
 - Writes (`fs.write`, `fs.create`, `knowledge-update`) reject oversized input
   without silent truncation, support bounded append and byte-range replacement, and
   validate the expected SHA-256 revision.

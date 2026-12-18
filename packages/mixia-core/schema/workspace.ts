@@ -1,6 +1,12 @@
 import { z } from 'zod'
 import { nonempty, offsetSchema } from './values.js'
 
+/** Share byte pagination and optional full-file hashing across content and knowledge reads. */
+export const textReadFields = {
+    offset: offsetSchema.optional(),
+    include_revision: z.boolean().optional(),
+}
+
 /** Share the revision, content and byte-range fields between file and knowledge edits. */
 export const textEditFields = {
     revision: nonempty,

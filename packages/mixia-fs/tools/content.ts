@@ -1,14 +1,13 @@
 import { z } from 'zod'
 import * as fs from 'node:fs/promises'
 import {
-    readChunk,
-    readText,
+    readPage,
+    textReadFields,
     check,
     inspect,
     edit,
     bounded,
     contentRevision,
-    offsetSchema as num,
     textEditFields,
     viewDefaults,
     type Storage,
@@ -18,20 +17,12 @@ import { tool } from './definition.js'
 
 /** Provide UTF-8 reads (full or chunked by offset), revision-checked edits and file creation. */
 export function contentTools(storage: Storage, policy: ViewPolicy = viewDefaults) {
-    /** Read a chunk when an explicit offset is provided, otherwise read full UTF-8 for view limiting. */
-    function readFile(file: string, offset?: unknown) {
-        if (offset !== undefined) {
-            return readChunk(file, offset, policy)
-        }
-        return readText(file, policy.max_file_bytes)
-    }
-
     return [
         tool(
             'read',
-            'Read UTF-8 file. Omit offset to inspect via view syscalls, or pass a byte offset for a bounded chunk.',
-            { offset: num.optional() },
-            (a, id, p) => storage.read(id, p, (file) => readFile(file, a.offset)),
+            'Read one UTF-8 page. If truncated, continue with offset=next. Set include_revision to request the full SHA-256 for edits.',
+            textReadFields,
+            (a, id, p) => storage.read(id, p, (file) => readPage(file, a, policy)),
         ),
         tool(
             'write',

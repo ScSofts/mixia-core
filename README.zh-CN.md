@@ -60,7 +60,7 @@
 - **隔离工作区 + 单例 `global` 共享库**：常规工作区隔离项目文件与 `WORKSPACE.md`，同一工作区内可并行运行多个共享文件但对话与任务树完全独立的 Kernel；全局唯一的 `global` 工作区保存可复用模板、素材与参考库，访问受显式全局能力管控。
 - **无需 Git 的 Fork 与三方合并**：Kernel 可对工作区执行 `fork`（复制普通文件与 `WORKSPACE.md`，不带入运行中任务、锁与授权）并在后续通过基于共同祖先的三方比对执行 `merge`，自动合并无冲突更改并将冲突交由 Kernel 审核。
 - **受保护的 `WORKSPACE.md` 写入**：仅 Kernel 可更新 `WORKSPACE.md`，且强制经过运行时互斥锁与 SHA-256 乐观修订校验，推理期间不持有互斥锁。
-- **通用工具结果限制与 `view` 系统调用**：每次工具调用均分配唯一 UUIDv7 `call_id`。任意工具（包括 `fs.read`、`fs.list` 或自定义能力包）的超大输出都会受 `[context.view]` 统一限制（默认 **8,192 UTF-8 字节或 300 行**），完整内容存入任务私有的 `ViewStore`（有界内存缓存 + 启用持久化时落盘为 `.views.jsonl`），Agent 可通过 `view-list`、`view-read`（按行或字节偏移 seek 与限长）、`view-search`（字面量检索）和 `view-match`（按行正则匹配）按需查看，且每次查询均复核权限撤销。`fs.read` 同时保留可选 `offset` 参数以支持轻量分块读取；`fs.write` 使用同一字节/行上限与 SHA-256 修订校验。跨工作区传输（`share.copy`、`share.move`）与 `verify.asset` 在模型上下文之外原生搬运大文件与二进制资源。
+- **分页读取与工具视图**遵循 `[context.view]` 限制（默认 8,192 个 UTF-8 字节或 300 行）。`fs.read` 的每个 `call_id` 对应一页。若 `truncated` 为真，将 `next` 作为下一次的 `offset`。`view-read`、`view-search` 和 `view-match` 仅访问本次返回的页面。其他超长工具结果仍按存储限制和权限校验保留完整私有视图。完整读取会返回 SHA-256 修订值，部分读取可复用已有缓存。编辑前可设置 `include_revision: true` 获取全文件哈希。仅需元数据时可在 `fs.stat` 中设置 `include_revision: false`。写入时仍会核验当前文件内容。
 - **强制写锁**：文件修改、跨工作区传输、恢复和合并会自动一次性锁定所有写入路径。冲突时返回 `LOCKED`，允许并发读取。`fs.lock` 可跨操作保留锁，任务取消时会等待执行中的操作结束后再释放。
 
 ### 4. 有界上下文压缩、私有回溯与会话检查点

@@ -1,5 +1,5 @@
 import type { ViewPolicy } from '../../schema/context.js'
-import { countLines, sliceBuffer } from '../../shared/slice.js'
+import { boundedPage, countLines, sliceBuffer } from '../../shared/slice.js'
 import type { ViewStore } from './store.js'
 
 /** Check whether a value is a non-null plain object rather than an array or primitive. */
@@ -52,9 +52,11 @@ export function limitToolResult(
     const buffer = Buffer.from(text, 'utf8')
     const bytes = buffer.length
     const lines = countLines(text)
-    const serializedBytes = Buffer.byteLength(JSON.stringify(raw) ?? 'null')
-    const truncated =
-        bytes > policy.max_bytes || lines > policy.max_lines || serializedBytes > policy.max_bytes
+    const oversized = bytes > policy.max_bytes || lines > policy.max_lines
+    const page = !oversized && isRecord(raw) && boundedPage in raw
+    const truncated = page
+        ? meta.truncated === true
+        : oversized || Buffer.byteLength(JSON.stringify(raw) ?? 'null') > policy.max_bytes
     const stored = store.put({
         call_id: callId,
         tool,
@@ -66,6 +68,11 @@ export function limitToolResult(
         truncated,
         created_at: Date.now(),
     })
+    // A page already respects both budgets. Preserve its EOF flag even when
+    // the serialized metadata pushes the envelope over the content byte limit.
+    if (page) {
+        return { ...meta, call_id: callId, stored, content: text }
+    }
     if (!truncated) {
         return raw
     }
