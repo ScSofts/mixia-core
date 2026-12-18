@@ -1,10 +1,10 @@
 import { check, runtimeError } from '../../common.js'
 import type { ViewPolicy } from '../../schema/context.js'
 import { lineAtOffset, sliceBuffer } from '../../shared/slice.js'
-import type { ViewEntry } from './store.js'
+import type { TextViewEntry } from './store.js'
 
 /** Represents one matching occurrence inside a stored tool output. */
-interface MatchItem {
+export interface MatchItem {
     line: number
     column: number
     offset: number
@@ -37,7 +37,7 @@ function surrounding(buffer: Buffer, offsets: readonly number[], from: number, t
 /** Attach optional before/after context lines around a match when requested. */
 function withContext(
     item: MatchItem,
-    entry: ViewEntry,
+    entry: TextViewEntry,
     offsets: readonly number[],
     contextLines: number,
 ): MatchItem {
@@ -55,7 +55,7 @@ function withContext(
 }
 
 /** Clip a very long line around the match column so minified single-line files stay bounded. */
-function clipLine(line: string, column: number, maxChars = 512) {
+export function clipLine(line: string, column: number, maxChars = 512) {
     if (line.length <= maxChars) {
         return line
     }
@@ -67,7 +67,7 @@ function clipLine(line: string, column: number, maxChars = 512) {
 }
 
 /** Find all literal substring occurrences inside one line and return their MatchItem records. */
-function findLiteralInLine(
+export function findLiteralInLine(
     line: string,
     needle: string,
     caseSensitive: boolean,
@@ -94,7 +94,7 @@ function advanceZeroWidth(regex: RegExp, text: string, match: RegExpExecArray) {
 }
 
 /** Evaluate a compiled global regex on one line and return its MatchItem records. */
-function findRegexInLine(line: string, regex: RegExp, lineNumber: number, lineStartByte: number) {
+export function findRegexInLine(line: string, regex: RegExp, lineNumber: number, lineStartByte: number) {
     const matches: MatchItem[] = []
     regex.lastIndex = 0
     let found = regex.exec(line)
@@ -117,7 +117,7 @@ function findRegexInLine(line: string, regex: RegExp, lineNumber: number, lineSt
 
 /** Paginate matches while capping serialized payload size to policy.max_bytes. */
 function paginateMatches(
-    entry: ViewEntry,
+    entry: TextViewEntry,
     offsets: readonly number[],
     all: MatchItem[],
     offset: number,
@@ -156,7 +156,7 @@ function paginateMatches(
 }
 
 /** Compile a line-scoped global regex or raise an INVALID runtime error on bad syntax. */
-function compileRegex(pattern: string, flags = '') {
+export function compileRegex(pattern: string, flags = '') {
     try {
         return new RegExp(pattern, flags + 'g')
     } catch {
@@ -169,7 +169,7 @@ function compileRegex(pattern: string, flags = '') {
  * Requested limits are clamped to the configured view policy.
  */
 export function readView(
-    entry: ViewEntry,
+    entry: TextViewEntry,
     args: { line?: number; offset?: number; max_lines?: number; max_bytes?: number },
     policy: ViewPolicy,
 ) {
@@ -195,7 +195,7 @@ export function readView(
 }
 
 /** Resolve either a 1-based line seek or a 0-based byte offset into a validated byte offset. */
-function resolveStart(entry: ViewEntry, offsets: readonly number[], line?: number, offset?: number) {
+function resolveStart(entry: TextViewEntry, offsets: readonly number[], line?: number, offset?: number) {
     if (line === undefined) {
         return offset ?? 0
     }
@@ -205,7 +205,7 @@ function resolveStart(entry: ViewEntry, offsets: readonly number[], line?: numbe
 
 /** Perform paginated literal substring search across lines of a stored tool result. */
 export function searchView(
-    entry: ViewEntry,
+    entry: TextViewEntry,
     args: {
         query: string
         case_sensitive?: boolean
@@ -236,7 +236,7 @@ export function searchView(
 
 /** Perform paginated line-scoped regex matching across a stored tool result. */
 export function matchView(
-    entry: ViewEntry,
+    entry: TextViewEntry,
     args: {
         pattern: string
         flags?: string

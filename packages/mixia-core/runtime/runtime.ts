@@ -70,7 +70,7 @@ export async function createRuntime(input: Options) {
         compatible,
         services(options.context, manual, removeHistory),
     )
-    const { call, fork } = createWorkspaceCalls(storage, access.call, viewPolicy)
+    const { call, fork, ownsFork } = createWorkspaceCalls(storage, access.call, viewPolicy)
     const engine = createEngine(
         reg,
         limits,
@@ -82,7 +82,7 @@ export async function createRuntime(input: Options) {
             authorize: (parent, assignment) =>
                 access.delegate(parent, assignment.preset, assignment.abilities ?? []),
             infer,
-            call: createViewCalls(options, createContextCalls(options, manual, call)),
+            call: createViewCalls(options, storage, ownsFork, createContextCalls(options, manual, call)),
             /** Release every lock owned by a finishing task. */
             release: (s) => storage.locks.release(s.task.tid),
         },

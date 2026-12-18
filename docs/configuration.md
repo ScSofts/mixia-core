@@ -111,13 +111,16 @@ recent tokens for automatic compaction, subject to the available space.
 - Under `[context.retrieval]`, `enabled` controls recall, `max_requests` defaults
   to eight per inference round and `max_tokens` defaults to 4096 for a read.
 - Under `[context.view]`, `max_bytes` (default `8192`) and `max_lines` (default
-  `300`) cap inline tool results, `view-*` replies, every file page and text writes.
-  `max_file_bytes` (default `2097152`) remains an additional ceiling if set below
-  `max_bytes`. Use the smaller value as the byte budget for each read. Files larger
-  than the budget return a page with `truncated: true` and a `next` byte offset.
-  `max_store_bytes` (default `16777216`) bounds the per-task in-memory view cache.
-  With persistence enabled, `history/<kernel-tid>/<tid>.views.jsonl` stores each
-  returned page separately for on-demand reload or `session.resume`.
+  `300`) cap inline tool results, `view-*` replies, initial file pages and text writes
+  without restricting the underlying view scope. `max_file_bytes` (default `2097152`)
+  remains an additional ceiling if set below `max_bytes`. Files larger than one page
+  return a bounded page with `truncated: true`, a `next` byte offset, and a `call_id`
+  referencing the entire file at its observed version. Subsequent `view-read` calls use
+  positional reads (and chunked line seeks), while `view-search` and `view-match` use
+  streaming scans and return `CONFLICT` if the file changes. `max_store_bytes` (default
+  `16777216`) bounds the per-task in-memory view cache for non-file tool outputs. With
+  persistence enabled, `history/<kernel-tid>/<tid>.views.jsonl` records text views and
+  lightweight file-view metadata for on-demand reload or `session.resume`.
 - A process-local cache retains up to 512 recent file digests, keyed by absolute
   path, device, inode, size and timestamps. An uncached partial read omits the
   revision unless `include_revision` is true. Explicit revision requests may read

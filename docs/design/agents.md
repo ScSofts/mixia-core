@@ -209,6 +209,7 @@ govern access independently of ordinary ability packs.
 | `kill` | Cancel a child task and its descendants |
 | `wait` | Wait for one or more child tasks |
 | `send` | Send a prompt to a parent or child |
+| `batch` | Execute multiple syscalls or tools in order within one tool call |
 
 #### spawn
 
@@ -263,6 +264,25 @@ send({tid: "...", prompt: "Please revise the navigation for mobile devices."});
 Deliver prompts through per-task mailboxes. Parents can address direct children and
 children can address their parent. Messages wake waiting recipients. A revision prompt
 can resume a submitted task. Unrelated task trees cannot communicate through this call.
+
+#### batch
+
+```json
+{
+  "calls": [
+    { "name": "view-read", "args": { "call_id": "<call_id>", "line": 1, "max_lines": 1 } },
+    { "name": "view-read", "args": { "call_id": "<call_id>", "line": 350, "max_lines": 1 } }
+  ]
+}
+```
+
+Execute an ordered array of up to 20 syscalls or tools inside a single tool call—for
+example, reading the start line and the finish line of a file view in one turn. Each
+sub-call runs through normal validation, authorization, locking and view limiting under
+its own runtime-issued `call_id`. By default (`stop_on_error: true`), a failing step
+halts remaining steps and marks them skipped; pass `stop_on_error: false` to run all
+steps independently. Nested `batch` calls and `context-read` are rejected inside a
+batch. The outer batch history record inherits the union of all sub-call grants.
 
 ### 5.2 Completion and acceptance
 

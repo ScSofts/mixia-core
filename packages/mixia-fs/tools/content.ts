@@ -20,9 +20,10 @@ export function contentTools(storage: Storage, policy: ViewPolicy = viewDefaults
     return [
         tool(
             'read',
-            'Read one UTF-8 page. If truncated, continue with offset=next. Set include_revision to request the full SHA-256 for edits.',
+            'Read one UTF-8 page. The returned call_id references the full file for view-read, view-search and view-match. Pass offset=next for raw byte paging or include_revision for the full SHA-256.',
             textReadFields,
-            (a, id, p) => storage.read(id, p, (file) => readPage(file, a, policy)),
+            (a, id, p) =>
+                storage.read(id, p, (file) => readPage(file, a, policy, { workspace_id: id, path: p })),
         ),
         tool(
             'write',

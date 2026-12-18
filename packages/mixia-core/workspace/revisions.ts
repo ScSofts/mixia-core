@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { FileHandle } from 'node:fs/promises'
-import { check, uuid } from '../common.js'
+import { check, runtimeError, uuid } from '../common.js'
 import { revisions, versionOf } from './revision-cache.js'
 
 /** Compute the SHA-256 revision of content already available to the caller. */
@@ -39,7 +39,7 @@ export async function revision(file: string) {
 }
 
 /** Read only the requested bytes and handle short reads without exposing uninitialized memory. */
-async function windowAt(fd: FileHandle, offset: number, length: number) {
+export async function windowAt(fd: FileHandle, offset: number, length: number) {
     const data = Buffer.allocUnsafe(length)
     let total = 0
     while (total < length) {
@@ -53,6 +53,39 @@ async function windowAt(fd: FileHandle, offset: number, length: number) {
 /** Reject in-place changes while a digest or byte range is being read. */
 async function unchanged(fd: FileHandle, version: string) {
     check(versionOf(await fd.stat({ bigint: true })) === version, 'File changed during read', 'CONFLICT')
+}
+
+/** Open a file handle for reading, turning missing entries into a version conflict. */
+async function openReadable(file: string) {
+    try {
+        return await fs.open(file, 'r')
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+            throw runtimeError('CONFLICT', 'File changed since view was created')
+        }
+        throw error
+    }
+}
+
+/** Open a single-link file only if its stat version matches, and recheck after access. */
+export async function withVersionedFile<T>(
+    file: string,
+    expectedVersion: string,
+    run: (fd: FileHandle, size: number) => Promise<T>,
+) {
+    const fd = await openReadable(file)
+    try {
+        const stat = await fd.stat({ bigint: true })
+        check(!stat.isDirectory(), 'File changed since view was created', 'CONFLICT')
+        check(stat.isFile() && stat.nlink === 1n, 'Expected a single-link file', 'PATH')
+        check(versionOf(stat) === expectedVersion, 'File changed since view was created', 'CONFLICT')
+        const result = await run(fd, Number(stat.size))
+        await unchanged(fd, expectedVersion)
+        return result
+    } finally {
+        await fd.close()
+    }
 }
 
 /**
@@ -96,7 +129,7 @@ export async function scanFile(
             })
         }
 
-        return { revision: await resolveRevision(), data, size }
+        return { revision: await resolveRevision(), data, size, version }
     } finally {
         await fd.close()
     }

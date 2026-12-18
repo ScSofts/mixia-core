@@ -10,11 +10,17 @@ import {
 import type { Args } from '../contracts.js'
 import * as fs from 'node:fs/promises'
 import { check } from '../common.js'
-import { boundedPage, countLines, isContinuation, sliceBuffer } from '../shared/slice.js'
+import { countLines, fileView, isContinuation, sliceBuffer } from '../shared/slice.js'
 import { inspect } from './paths.js'
 import { atomic, contentRevision, scanFile } from './revisions.js'
 
 type TextBounds = Pick<ViewPolicy, 'max_bytes' | 'max_lines'>
+
+/** Identifies the workspace-relative target bound to a file-backed view page. */
+export interface FileViewTarget {
+    workspace_id: string
+    path: string
+}
 
 /** Validate the configured byte and line text limit before writing. */
 export function bounded(value: unknown, policy: TextBounds = viewDefaults): string {
@@ -38,11 +44,10 @@ export function readText(file: string, maxBytes: number = viewDefaults.max_bytes
 }
 
 /**
- * Read at most one page, respecting both byte and line budgets. A partial byte
- * read has a whole-file revision only when cached or explicitly requested. The next
- * byte offset always advances unless this call has reached the end of the file.
+ * Read at most one page, respecting both byte and line budgets, while preserving
+ * the stat version observed on the open handle for file-backed view binding.
  */
-export async function readChunk(
+async function readChunkVersioned(
     file: string,
     start: unknown = 0,
     policy: TextBounds & Partial<Pick<ViewPolicy, 'max_file_bytes'>> = viewDefaults,
@@ -53,24 +58,50 @@ export async function readChunk(
     const at = offset(start, stat.size)
     const limit = Math.min(policy.max_bytes, policy.max_file_bytes ?? policy.max_bytes)
     check(limit > 0, 'Expected a positive page size', 'LIMIT')
-    const { data, revision, size } = await scanFile(file, at, limit, includeRevision)
+    const { data, revision, size, version } = await scanFile(file, at, limit, includeRevision)
     const slice = sliceBuffer(data, 0, limit, policy.max_lines, at + data.length < size)
     const next = at + slice.nextOffset
     check(next > at || next === size, 'Byte limit cannot fit one UTF-8 character', 'LIMIT')
     return {
-        content: slice.content,
-        offset: at,
-        next,
-        truncated: next < size,
-        ...(revision === undefined ? {} : { revision }),
-        size,
+        version,
+        chunk: {
+            content: slice.content,
+            offset: at,
+            next,
+            truncated: next < size,
+            ...(revision === undefined ? {} : { revision }),
+            size,
+        },
     }
 }
 
-/** Apply the same pagination and revision options to ordinary files and shared knowledge. */
-export async function readPage(file: string, args: Args, policy: ViewPolicy) {
+/**
+ * Read at most one page, respecting both byte and line budgets. A partial byte
+ * read has a whole-file revision only when cached or explicitly requested. The next
+ * byte offset always advances unless this call has reached the end of the file.
+ */
+export async function readChunk(
+    file: string,
+    start: unknown = 0,
+    policy: TextBounds & Partial<Pick<ViewPolicy, 'max_file_bytes'>> = viewDefaults,
+    includeRevision?: boolean,
+) {
+    return (await readChunkVersioned(file, start, policy, includeRevision)).chunk
+}
+
+/** Apply the same pagination, revision and full-file view binding to ordinary files and knowledge. */
+export async function readPage(file: string, args: Args, policy: ViewPolicy, target: FileViewTarget) {
     const include = validate(textReadFields.include_revision, args.include_revision, 'include_revision')
-    return { ...(await readChunk(file, args.offset, policy, include)), [boundedPage]: true }
+    const { chunk, version } = await readChunkVersioned(file, args.offset, policy, include)
+    return {
+        ...chunk,
+        [fileView]: {
+            workspace_id: target.workspace_id,
+            path: target.path,
+            version,
+            size: chunk.size,
+        },
+    }
 }
 
 /** Apply a revision-checked replacement, append or byte-range edit atomically. */

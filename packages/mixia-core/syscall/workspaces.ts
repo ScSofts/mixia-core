@@ -34,12 +34,17 @@ export function createWorkspaceCalls(
         return id
     }
 
+    /** Report whether a kernel currently owns the given fork workspace ID. */
+    const ownsFork = (tid: string, id: string) => forks.get(tid)?.has(id) ?? false
+
     /** Handle knowledge reads, enforce kernel-only operations and forward other calls. */
     const call: Call = (s, name, a) => {
         const signal = s.controller.signal
         const { workspace_id: workspace, tid, parent_tid } = s.task
         if (name === 'knowledge-read') {
-            return storage.read(workspace, knowledge, (file) => readPage(file, a, viewPolicy))
+            return storage.read(workspace, knowledge, (file) =>
+                readPage(file, a, viewPolicy, { workspace_id: workspace, path: knowledge }),
+            )
         }
         if (protocol.some((t) => t.name === name) && !name.startsWith('ability-')) {
             throw new Error('Use structured response for ' + name)
@@ -62,8 +67,12 @@ export function createWorkspaceCalls(
                 return storage.list()
             case 'workspace-fork':
                 return fork(tid, workspace, string(a.id), signal)
-            case 'fork-knowledge':
-                return storage.read(ownedFork(tid, a.id), knowledge, (file) => readPage(file, a, viewPolicy))
+            case 'fork-knowledge': {
+                const forkId = ownedFork(tid, a.id)
+                return storage.read(forkId, knowledge, (file) =>
+                    readPage(file, a, viewPolicy, { workspace_id: forkId, path: knowledge }),
+                )
+            }
             case 'workspace-merge':
                 return storage.merge(
                     ownedFork(tid, a.id),
@@ -81,5 +90,5 @@ export function createWorkspaceCalls(
 
         throw new Error('Unknown kernel tool ' + name)
     }
-    return { call, fork }
+    return { call, fork, ownsFork }
 }

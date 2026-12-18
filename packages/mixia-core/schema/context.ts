@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { querySchema, searchSchema } from 'mixia-history'
+import { nonempty, offsetSchema, storageId } from './values.js'
 const positive = z.int().positive()
 const ratio = z.number().gt(0).lt(1)
 
@@ -119,6 +120,17 @@ export function resolveViewPolicy(config?: ContextOptions): ViewPolicy {
 /** Validate scalar metadata preserved alongside truncated tool result previews. */
 export const viewMetaValueSchema = z.union([z.string(), z.number(), z.boolean()])
 
+/** Identify the workspace file and observed stat version backing a lazy full-file view. */
+export const viewFileSourceSchema = z.strictObject({
+    workspace_id: storageId,
+    path: nonempty,
+    version: nonempty,
+    size: offsetSchema,
+})
+
+/** Describes the workspace path and stat version bound to a file-backed view. */
+export type ViewFileSource = z.infer<typeof viewFileSourceSchema>
+
 /** Validate one persisted tool-result view record stored in a task's private view journal. */
 export const viewRecordSchema = z.strictObject({
     call_id: z.uuid(),
@@ -126,10 +138,11 @@ export const viewRecordSchema = z.strictObject({
     grants: z.array(z.string().min(1)),
     text: z.string(),
     bytes: z.int().nonnegative(),
-    lines: z.int().nonnegative(),
+    lines: z.int().nonnegative().nullable(),
     meta: z.record(z.string(), viewMetaValueSchema),
     truncated: z.boolean(),
     created_at: z.int().nonnegative(),
+    source: viewFileSourceSchema.optional(),
 })
 
 /** Represents a validated persisted tool-result view record. */

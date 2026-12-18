@@ -11,19 +11,18 @@ import { temporaryDirectory } from './fixture.mjs'
 const call = (name, args = {}) => ({ calls: [{ name, args }] })
 const done = { deliverable: { summary: 'done', artifacts: [], verification: [], remaining_issues: [] } }
 
-test('general tool-result limit and view syscalls support seek, limit, search, regex and optional offset', async (t) => {
-    const lines = Array.from({ length: 350 }, (_, i) => `line-${i + 1} value=${i + 1}`)
-    lines[239] = 'export function handleSeed() { return "🌱" }'
-    lines[245] = 'const first = "NEEDLE-ALPHA"'
+test('file-backed views access full files beyond the initial page with positional reads and streaming scans', async (t) => {
+    const lines = Array.from({ length: 350 }, (_, i) => `line-${i + 1} ${'x'.repeat(24)} value=${i + 1}`)
+    lines[339] = 'export function handleSeed() { return "🌱" }'
     lines[345] = 'const marker = "NEEDLE-ALPHA"'
     const body = lines.join('\n') + '\n'
 
     let fileCallId
     let listCallId
-    let fileRevision
+    let readOffset
     let next
 
-    /** Drive fs.read, view-match, view-search, view-read, offset read and non-fs limiting. */
+    /** Drive fs.read, full-file view-match, view-search, view-read, offset paging and non-fs limiting. */
     function step(task, results) {
         if (task.rounds === 1) {
             return call('fs.read', { workspace: 'current', path: 'big.ts' })
@@ -31,11 +30,10 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         if (task.rounds === 2) {
             const first = results[0].result
             assert.equal(first.truncated, true)
-            assert.equal(first.content, lines.slice(0, 300).join('\n') + '\n')
+            assert.equal(first.revision, undefined)
+            assert(first.next < body.length)
             next = first.next
-            assert(first.revision)
             fileCallId = first.call_id
-            fileRevision = first.revision
             return call('view-match', {
                 call_id: fileCallId,
                 pattern: 'export function (\\w+)',
@@ -45,7 +43,7 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         if (task.rounds === 3) {
             const matched = results[0].result
             assert.equal(matched.total_matches, 1)
-            assert.equal(matched.matches[0].line, 240)
+            assert.equal(matched.matches[0].line, 340)
             assert.deepEqual(matched.matches[0].groups, ['handleSeed'])
             assert.equal(matched.matches[0].before.length, 1)
             assert.equal(matched.matches[0].after.length, 1)
@@ -54,31 +52,38 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         if (task.rounds === 4) {
             const searched = results[0].result
             assert.equal(searched.total_matches, 1)
-            assert.equal(searched.matches[0].line, 246)
-            return call('view-read', { call_id: fileCallId, line: 240, max_lines: 15 })
+            assert.equal(searched.matches[0].line, 346)
+            return call('view-read', { call_id: fileCallId, line: 340, max_lines: 15 })
         }
         if (task.rounds === 5) {
             const page = results[0].result
-            assert.equal(page.start_line, 240)
-            assert.equal(page.total_lines, 300)
-            assert.equal(page.truncated, true)
-            assert.equal(page.end_line, 254)
-            assert(page.next_offset > page.offset)
+            assert.equal(page.start_line, 340)
+            assert.equal(page.end_line, 350)
+            assert.equal(page.total_lines, 350)
+            assert.equal(page.truncated, false)
+            assert.equal(page.next_offset, null)
             assert(page.content.includes('🌱'))
-            return call('fs.read', { workspace: 'current', path: 'big.ts', offset: next })
+            readOffset = page.offset
+            return call('view-read', { call_id: fileCallId, offset: readOffset, max_lines: 1 })
         }
         if (task.rounds === 6) {
-            assert.equal(results[0].result.revision, fileRevision)
-            assert.equal(results[0].result.content, lines.slice(300).join('\n') + '\n')
-            assert.equal(results[0].result.truncated, false)
+            const positional = results[0].result
+            assert.equal(positional.offset, readOffset)
+            assert.equal(positional.start_line, null)
+            assert.equal(positional.content, lines[339] + '\n')
+            assert.equal(positional.truncated, true)
+            return call('fs.read', { workspace: 'current', path: 'big.ts', offset: next })
+        }
+        if (task.rounds === 7) {
+            assert.equal(results[0].result.offset, next)
             assert.notEqual(results[0].result.call_id, fileCallId)
             return call('view-match', { call_id: fileCallId, pattern: '[unclosed' })
         }
-        if (task.rounds === 7) {
+        if (task.rounds === 8) {
             assert.equal(results[0].code, 'INVALID')
             return call('bulk.dump')
         }
-        if (task.rounds === 8) {
+        if (task.rounds === 9) {
             assert.equal(results[0].result.truncated, true)
             listCallId = results[0].result.call_id
             return call('view-search', { call_id: listCallId, query: 'item-499' })

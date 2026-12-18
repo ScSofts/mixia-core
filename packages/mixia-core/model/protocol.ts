@@ -11,6 +11,7 @@ import {
 import { z } from 'zod'
 import {
     assignmentSchema,
+    batchSchema,
     deliverableSchema,
     jsonParameters,
     nonempty as str,
@@ -53,6 +54,14 @@ export const protocol = [
     tool('context-read', 'Read historical data by message_id. Continue at next offset.', readContextSchema),
     tool('context-search', 'Search your own historical messages for literal text.', searchContextSchema),
     tool('context-compact', 'Compact older exchanges while retaining originals.', compactOptionsSchema),
+    tool(
+        'batch',
+        'Execute multiple syscalls or tools in order within one tool call. ' +
+            'Example (read the first and last line of a file view): ' +
+            '{"calls":[{"name":"view-read","args":{"call_id":"<call_id>","line":1,"max_lines":1}},' +
+            '{"name":"view-read","args":{"call_id":"<call_id>","line":350,"max_lines":1}}]}.',
+        batchSchema,
+    ),
     tool('view-list', 'List stored tool call outputs available in this task by call_id.', listViewSchema),
     tool(
         'view-read',

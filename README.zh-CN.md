@@ -46,7 +46,7 @@
 
 ### 1. 类操作系统的系统调用与层级任务树
 - **Kernel 与 Worker 职责分离**：用户只与 **Kernel** 交互。Kernel 负责理解目标、拆分计划、委派专业 Worker、维护 `WORKSPACE.md` 并向用户呈报越权请求；Worker 仅在被授予的上下文与能力范围内执行任务、可递归创建子任务，但无法直接联系用户或操作无关任务树。
-- **精简稳定的编排原语**：Agent 通过统一系统调用协作——包括 `spawn`、`wait`（`all` / `any`）、`send`、`kill`、`review`、`submit`、`ability-*`、`context-*`、`view-*`、`knowledge-*`，以及仅限 Kernel 调用的 `workspace-*`。
+- **精简稳定的编排原语**：Agent 通过统一系统调用协作——包括 `spawn`、`wait`（`all` / `any`）、`send`、`kill`、`batch`、`review`、`submit`、`ability-*`、`context-*`、`view-*`、`knowledge-*`，以及仅限 Kernel 调用的 `workspace-*`。
 - **结构化交付物与原地修订**：Worker 结束当前轮次时提交结构化交付物（`summary`、`artifacts`、`verification`、`remaining_issues`）。父任务可验收关闭，或通过 `send` 给出具体修改意见，在同一 `tid` 上恢复该 Worker 继续执行。
 - **非阻塞事件驱动调度**：等待子任务、文件锁或权限审批时自动释放推理槽位。最大任务深度、总并发数、单模型并发、活跃任务数、推理轮次、Token 与费用预算均可在宿主侧统一配置并沿任务树生效。
 
@@ -60,7 +60,7 @@
 - **隔离工作区 + 单例 `global` 共享库**：常规工作区隔离项目文件与 `WORKSPACE.md`，同一工作区内可并行运行多个共享文件但对话与任务树完全独立的 Kernel；全局唯一的 `global` 工作区保存可复用模板、素材与参考库，访问受显式全局能力管控。
 - **无需 Git 的 Fork 与三方合并**：Kernel 可对工作区执行 `fork`（复制普通文件与 `WORKSPACE.md`，不带入运行中任务、锁与授权）并在后续通过基于共同祖先的三方比对执行 `merge`，自动合并无冲突更改并将冲突交由 Kernel 审核。
 - **受保护的 `WORKSPACE.md` 写入**：仅 Kernel 可更新 `WORKSPACE.md`，且强制经过运行时互斥锁与 SHA-256 乐观修订校验，推理期间不持有互斥锁。
-- **分页读取与工具视图**遵循 `[context.view]` 限制（默认 8,192 个 UTF-8 字节或 300 行）。`fs.read` 的每个 `call_id` 对应一页。若 `truncated` 为真，将 `next` 作为下一次的 `offset`。`view-read`、`view-search` 和 `view-match` 仅访问本次返回的页面。其他超长工具结果仍按存储限制和权限校验保留完整私有视图。完整读取会返回 SHA-256 修订值，部分读取可复用已有缓存。编辑前可设置 `include_revision: true` 获取全文件哈希。仅需元数据时可在 `fs.stat` 中设置 `include_revision: false`。写入时仍会核验当前文件内容。
+- **全文件视图、分页读取与 `batch` 批量调用**：`[context.view]` 限制（默认 8,192 个 UTF-8 字节或 300 行）仅限制返回给模型的内容量，不截断底层视图范围。`fs.read`、`knowledge-read` 与 `fork-knowledge` 返回有界初始页（仍支持 `offset` 分页），同时将 `call_id` 绑定到当前版本的完整文件。`view-read` 通过定位读取与分块行定位访问任意位置，`view-search` 与 `view-match` 以流式扫描覆盖完整文件；每次访问都会复核权限与文件版本一致性，若文件已变更则返回 `CONFLICT`。完整读取附带 SHA-256 修订值，部分读取复用已有缓存（编辑前可设 `include_revision: true`，`fs.stat` 仅查元数据可设 `include_revision: false`）；`batch` 允许 Agent 在单次工具调用中顺序执行多条系统调用（例如一次读取文件视图的首行与末行）。
 - **强制写锁**：文件修改、跨工作区传输、恢复和合并会自动一次性锁定所有写入路径。冲突时返回 `LOCKED`，允许并发读取。`fs.lock` 可跨操作保留锁，任务取消时会等待执行中的操作结束后再释放。
 
 ### 4. 有界上下文压缩、私有回溯与会话检查点

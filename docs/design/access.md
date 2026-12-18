@@ -239,9 +239,16 @@ absolute paths, and escapes through filesystem links.
   `max_lines`/`max_bytes`), `view-search` (literal search), and `view-match`
   (line-scoped regex match). Every `view-*` call enforces task isolation and
   rechecks revoked grants.
-- `fs.read`, `knowledge-read` and `fork-knowledge` read one page. An omitted offset
-  starts at byte zero. While `truncated`, pass `next` as `offset`. Each view contains
-  only its page. Both byte and line limits apply, preserving UTF-8 boundaries.
+- `fs.read`, `knowledge-read` and `fork-knowledge` return one bounded initial page
+  while binding the returned `call_id` to the entire file at the stat version observed
+  when the view was created. Both byte and line limits apply to returned output without
+  restricting the underlying view. While `truncated`, agents may pass `next` as
+  `offset` for raw byte paging or call `view-read`, `view-search` and `view-match` with
+  `call_id` to access the entire file, including content outside the initial page.
+- File-backed `view-*` calls use positional reads for byte pagination, chunked seeking
+  for line pagination, and streaming scans for literal search and regex matching. Every
+  subsequent access rechecks permissions, workspace scope and file version consistency,
+  returning `CONFLICT` if the file has changed or been removed.
 - Whole-file SHA-256 revisions accompany complete byte reads. Partial reads reuse a
   known digest or omit it. Request `include_revision: true` for edits. It can scan
   the file once. `fs.stat` hashes by default. Pass `include_revision: false` for metadata alone.

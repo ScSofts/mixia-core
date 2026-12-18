@@ -2,8 +2,8 @@ import { check } from './errors.js'
 
 const decoder = new TextDecoder('utf8', { fatal: true, ignoreBOM: true })
 
-/** Identify a bounded source page internally without adding a field to the JSON payload. */
-export const boundedPage = Symbol('boundedPage')
+/** Attach verified file source metadata to a bounded page without polluting its JSON payload. */
+export const fileView = Symbol('fileView')
 
 /** Detect a UTF-8 continuation byte so slicing never splits a multi-byte character. */
 export function isContinuation(byte?: number) {
@@ -53,6 +53,9 @@ export function sliceBuffer(
     const tail = data.subarray(start)
     let end = Math.min(maxBytes, tail.length)
     while (end > 0 && isContinuation(tail[end])) {
+        end--
+    }
+    if (end > 1 && tail[end - 1] === 13 && tail[end] === 10) {
         end--
     }
     end = findLineEnd(tail, end, maxLines)
