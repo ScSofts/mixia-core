@@ -118,18 +118,25 @@ older turns. Cost estimates use configured rates. Reports return task metadata,
 deliverables and totals for clients to consume. Core compacts older exchanges
 into bounded extracts with source references. Model-generated summaries remain open.
 
-### Phase 9 — Git Worktrees, Docker Workspace Containers & `node:vm` Hot-Reload (Designed)
+### Phase 9 — Write locks and supervised execution
 
-Target architecture upgrade documented in [Abilities, workspaces and files](design/access.md)
-and [Agents, tasks and syscalls](design/agents.md):
+[Issue #2](https://github.com/ScSofts/mixia-core/issues/2) spans the current
+filesystem and future command execution. [Issue #1](https://github.com/ScSofts/mixia-core/issues/1)
+defines the supervision and isolation model. Keep the local stdio API and trusted
+pack contracts usable throughout. See [process boundaries](design/agents.md#2-system-architecture)
+and [write scopes](design/access.md#10-file-locking).
 
-- Back every regular workspace with an independent Git repository and implement
-  `workspace.fork` via `git worktree` and `workspace.merge` via native Git three-way merges.
-- Run hot-reloadable ability packs inside Node.js `node:vm` contexts hosted by a
-  standard per-workspace Docker container (Ability Server).
-- Dynamically update each container's data volume boundary on permission grants and
-  revocations using Linux mount propagation (`rshared` host staging root → `rslave`
-  container bind mount) without restarting active containers.
+| Step | Deliverable and acceptance |
+|---|---|
+| 9.0 | Align the design around independent environments and daemon supervision. |
+| 9.1 | Reserve filesystem writes atomically. Conflicts leave no changes or partial locks. Preserve explicit task locks. |
+| 9.2 | Inject execution contracts into core. Verify authorization, cancellation and cleanup with a fake adapter. |
+| 9.3 | Extract `mixia-rpc`. Exercise negotiation, bounded bidirectional calls, deadlines and existing clients. |
+| 9.4 | Build `mixia-daemon` separately. Supervise startup, heartbeat, restart and recovery without replaying side effects. |
+| 9.5 | Add `mixia-sandbox` with Bash. Verify read-only defaults, writable scopes, mount replacement and descendant termination. |
+| 9.6 | Add Python and Node.js with independent resource and network policies. Verify incompatible tasks cannot share containers. |
+| 9.7 | Introduce Git worktrees. Preserve uncommitted changes, lineage, protected files and merge conflict semantics. |
+| 9.8 | Broker host operations through `mixia-host` with explicit grants, cancellation and audit records. |
 
 ## 16. Verification plan
 
@@ -194,7 +201,10 @@ acceptance criteria. Run the focused unit tests with `yarn test` after implement
 | Worker reads 201 lines | Response stops at the first applicable limit |
 | Worker writes 2,049 bytes | Runtime rejects the write |
 | Worker copies a large binary file | Native copy succeeds with appropriate permissions |
-| User modifies a locked global file | User waits or cancels the owner |
+| Host modifies a locked global file | Receive `LOCKED`, wait or cancel the owner, then retry |
+| A move conflicts at its second path | Neither tree changes and no partial reservation remains |
+| A task writes under its own directory lock | Operation finishes while the task retains its lock |
+| A sandbox execution is cancelled (planned) | Stop descendants and revoke mounts before releasing scopes |
 | Parent kills a nested task | Descendants terminate and locks are released |
 | Worker submits incomplete work | Parent requests revision using the same `tid` |
 | Workspace is forked | Files are copied without active tasks |
@@ -210,18 +220,18 @@ These defaults record proposed choices for implementation details left open duri
 |---|---|---|
 | Language | TypeScript | TypeScript |
 | Package management | Yarn workspaces | Yarn workspaces |
-| Runtime | Node.js | Node.js (Host Control Plane + containerized Ability Server) |
+| Runtime | Node.js | Headless Node.js core with separate daemon supervision |
 | Task identifiers | UUIDv7 | UUIDv7 |
 | Worker workspace | Parent workspace unless explicitly forked | Parent workspace unless explicitly forked |
 | Kernel coordination | Shared files and independent task trees | Shared files and independent task trees |
 | Workspace storage | Local filesystem | Independent Git repository per regular workspace |
 | Workspace fork | Directory snapshot copy | Linked `git worktree` branch |
 | Workspace merge | File-tree three-way merge | Native Git three-way merge (protecting `WORKSPACE.md`) |
-| Ability execution | In-process trusted packs | Hot-reloadable `node:vm` packs inside a per-workspace Docker container |
-| Container volume boundary | Path & link checks in runtime | Dynamic Linux bind-mount propagation (`rshared` → `rslave`) updated on grant/revoke |
+| Ability execution | In-process trusted packs | Trusted packs and injected execution adapters |
+| Container volume boundary | Path and link checks in runtime | Read-only working files with authorized writable subdirectories |
 | Initial task registry | In-memory | In-memory |
-| Global workspace | Persistent singleton per storage environment | Persistent singleton dynamically bind-mounted on grant |
-| Ordinary file locks | Exclusive modification locks with concurrent reads | Exclusive modification locks with concurrent reads |
+| Global workspace | Persistent singleton | Persistent singleton with scoped, authorized access |
+| Ordinary file locks | Explicit task reservations | Mandatory operation locks alongside task reservations |
 | `WORKSPACE.md` updates | Mutex with optimistic revision checking | Mutex with optimistic revision checking |
 | Worker completion | Structured deliverable submission | Structured deliverable submission |
 | Revision handling | Resume the same task | Resume the same task |
@@ -273,17 +283,10 @@ candidate work includes reducing delays during large filesystem operations
 and publishing machine-readable schemas for client integrations.
 Any graphical views belong in a separate client.
 
-### 4. Implement phase 9 (Git + Docker + `node:vm`)
+### 4. Continue phase 9
 
-- [ ] Back regular workspaces with independent Git repositories and migrate `fork` / `merge` to `git worktree` and Git three-way merges.
-- [ ] Extract the per-workspace Ability Server container image with `node:vm` pack hot-reload and atomic Zod contract validation.
-- [ ] Implement the Linux `rshared` → `rslave` host mount controller for dynamic data-volume boundary updates on grant/revoke (plus platform fallback for Docker Desktop).
-
-### 5. Companion project: `mixia-daemon` (separate repository)
-
-Keep `mixia-core` strictly headless over local JSON-RPC 2.0 stdio streams, with
-kernels and workers co-located in the same Node.js process and every task
-interruptible. Build `mixia-daemon` as a separate project responsible for managing
-`mixia-core` versions, sustaining long-lived kernel processes (detecting crashes via
-process exit or `server.heartbeat` and recovering via `session.resume`), and exposing
-Web APIs for external user applications.
+The design and filesystem steps (9.0–9.1) cover trusted tools and host mutations.
+Next implement execution contracts, RPC and the separate daemon in roadmap order.
+Complete the live MVP baseline before introducing containers. Keep execution scopes
+in issue #2 open until sandbox enforcement passes. Defer dynamic Linux mounts and
+pack hot reload until portable container recreation has been verified.

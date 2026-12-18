@@ -52,24 +52,13 @@ A tool may require multiple abilities based on its arguments. For example, `fs.w
 resolves its required permission from the destination workspace. Future packs may include
 web, Git, database, browser, image, video, audio, and document operations.
 
-#### Hot-reloadable `node:vm` execution & Ability Server
+#### Execution boundaries
 
-Ability packs execute inside a dedicated **Ability Server** running in the workspace's
-Docker container (one standard container per active workspace). Within the Ability Server,
-each ability pack is loaded inside a Node.js `node:vm` context so packs can be
-**hot-reloaded at runtime** without restarting the container or interrupting unrelated
-tasks:
-
-- **Atomic reload**: Compile the new module inside a fresh `vm` context and validate its
-  `AbilityPack` contract and Zod schemas before swapping. Validation failures keep the
-  previous pack version active.
-- **In-flight isolation**: Tool executions already in flight finish on their bound
-  revision; subsequent calls route to the newly activated revision.
-- **No silent grant expansion**: Existing tasks retain only the leaf abilities resolved at
-  grant time; newly introduced leaf abilities in a reloaded pack require explicit grants.
-- **Security boundary separation**: `node:vm` provides module lifecycle isolation and
-  hot-reload, **not** an OS security sandbox. OS-level process, filesystem, and network
-  isolation is enforced by the per-workspace Docker container (see [§7.6](#76-container-runtime-and-dynamic-mount-boundaries)).
+The host injects trusted packs into the core runtime. Filesystem and sharing tools
+use the same storage and lock manager as host requests. General-purpose execution
+will go through an injected adapter after argument validation and ability checks.
+The daemon will independently validate privileged requests and control the physical
+environment. Keep Docker and host APIs outside core. Pack hot reload is deferred.
 
 ### 6.3 Inheritance
 
@@ -124,14 +113,9 @@ not automatically restore revoked descendant grants.
 
 ### 7.1 Regular workspaces
 
-A regular workspace provides an isolated, **independently Git-versioned** filesystem
-(`workspaces/<workspace-id>/.git`) and shared project knowledge (`WORKSPACE.md`).
-Multiple kernels share ordinary files, Git history, `WORKSPACE.md`, and file-lock state.
-Each kernel owns its conversation, to-do list, task tree, and grants independently.
-
-Each active regular workspace runs a dedicated **standard Docker container** hosting its
-Ability Server, binding the workspace filesystem through host-managed dynamic mount
-boundaries.
+Kernels in one workspace share files, `WORKSPACE.md` and a lock table. Each owns
+its task tree, conversation and grants. Workspace data survives the creation,
+replacement and removal of execution environments.
 
 ### 7.2 Global workspace
 
@@ -144,105 +128,61 @@ workspaces/
 │   ├── references/
 │   └── libraries/
 ├── workspace-a/
-│   ├── .git/
 │   ├── workspace-config.toml
 │   └── WORKSPACE.md
 └── workspace-b/
-    ├── .git/
     ├── workspace-config.toml
     └── WORKSPACE.md
 ```
 
 Exactly one persistent `global` workspace exists per storage environment. All current
 and future workspaces access the same files subject to explicit grants. The host
-maintains its `WORKSPACE.md`. It has no kernel and no standalone workspace container;
-authorized workspace containers receive `global` (or authorized subpaths) dynamically
-via host bind mounts. Locks apply equally to users and agents. Global access is confined
-to the reserved workspace and grants no general access to the host filesystem.
+maintains its `WORKSPACE.md`. Grants to transfer particular resources do not grant
+general access to global storage. Users and agents honor the same locks.
 
 ### 7.3 Workspace operations
 
-Expose workspace management through a kernel-controlled interface. Support `create`
-(initializing an independent Git repository), `list` for accessible workspaces, `fork`
-via `git worktree`, and `merge` via Git three-way merges. Global content remains
-independent of forks and merges.
+The host can list and create workspaces. Kernels can fork a workspace and merge
+their own forks. Global storage remains independent of snapshots and merges.
 
-### 7.4 Fork (`git worktree`)
+### 7.4 Fork
 
-Forking a workspace creates a linked **Git worktree** (`git worktree add -b fork/<id>`)
-sharing the source workspace's object database while providing an independent working
-directory, branch, lock set, and container instance:
-
-- **Uncommitted state**: Before adding the worktree, Mixia snapshots any uncommitted
-  working-tree edits onto a checkpoint commit/ref (or materializes them cleanly into the
-  fork worktree) so in-progress work is never silently dropped.
-- **Excluded state**: Running tasks, conversations, active locks, and authority grants
-  are never copied into the fork.
-- **Container & `.git` boundary**: Because a linked worktree's `.git` file points back
-  to the parent repository's `.git/worktrees/<id>` metadata directory, the host runtime
-  owns Git repository administration (`fork`, `merge`, `worktree remove`) and keeps
-  parent `.git` metadata outside the fork container's writable mount boundary.
+A fork copies working files, knowledge and workspace settings into a new directory.
+The shared baseline records lineage. Tasks, grants, pending requests and locks stay
+with the source. A future Git backend will checkpoint uncommitted changes before
+creating a linked worktree. The host will keep repository metadata private.
 
 ### 7.5 Merge
 
-Merge a forked worktree branch back into its target workspace using **Git's native
-three-way merge**:
+Compare both trees against the shared baseline. Conflicts block the whole merge.
+Keep destination settings and require explicit review of both knowledge revisions.
+Reserve every changed destination path together before staging. Serialize merges
+with knowledge updates and advance the baseline only on success.
 
-- Clean non-conflicting changes merge automatically into the target workspace and record
-  a merge commit.
-- Conflicting edits surface structured conflict details to the kernel for review without
-  silently discarding changes.
-- Destination file locks are checked before applying updates. Changes to `WORKSPACE.md`
-  still require explicit kernel review and mutex protection, and `workspace-config.toml`
-  always retains the destination workspace's host-managed settings.
-- Retired forks can be pruned cleanly via `git worktree remove` once their container stops.
+Staging currently replaces the destination directory. Before supporting persistent
+mounts, drain active executions and invalidate mounts across replacement or change
+the merge strategy to preserve mounted directories. A future Git implementation
+must preserve these conflict, review and locking rules.
 
-### 7.6 Container runtime and dynamic mount boundaries
+### 7.6 Planned execution environments
 
-Mixia runs **one standard Docker container per active workspace** (including forks) to
-host the workspace's Node.js Ability Server (`node:vm` hot-reloadable packs). Containers
-run unprivileged (non-root UID, dropped Linux capabilities, resource limits, no network by
-default unless explicitly granted).
+The daemon will start environments on demand, keyed by workspace, environment type
+and isolation domain. Only tasks with compatible effective abilities, network policy
+and identical writable scopes may share an environment. Recreate it when the policy
+changes. Linux mount propagation is a later optimization.
 
-When effective permissions change for tasks in a workspace, Mixia dynamically redefines
-the container's filesystem visibility **without restarting the container** using Linux
-mount propagation:
-
-```text
-Host (rshared mount root)                     Workspace Container (rslave mount)
-/run/mixia/mounts/<workspace-id>/    ═══▶     /mnt/mixia/
-├── workspace/   (bind ro/rw)                 ├── workspace/
-└── global/      (mounted on demand)          └── global/       (absent until granted)
-```
-
-1. **Mount propagation setup**: The host marks the staging root (`/run/mixia/mounts`)
-   `rshared` (`mount --make-rshared`) and starts each workspace container with a single
-   bind mount (`--mount type=bind,source=/run/mixia/mounts/<id>,target=/mnt/mixia,bind-propagation=rslave`).
-   Propagation is strictly one-way (host → container); the unprivileged container cannot
-   perform mounts or escape its mount namespace.
-2. **Dynamic grant expansion**:
-   - By default, only the workspace working tree is mounted at `/mnt/mixia/workspace`
-     (read-only if no task holds write grants, or `rw` when write grants are active).
-   - When a task in the workspace receives `fs.read.global` or `share.copy.global.workspace`,
-     the host performs `mount --bind -o ro <host-global> /run/mixia/mounts/<id>/global`;
-     `rslave` makes `/mnt/mixia/global` immediately visible inside the running container.
-   - When `fs.write.global` is granted, the host remounts that target read-write
-     (`mount -o remount,bind,rw`).
-3. **Dynamic revocation**: When a permission is revoked and no remaining active task in
-   the workspace holds it, Mixia interrupts affected operations and runs `umount` (or
-   lazy unmount after operation drain) on the host staging path, immediately removing the
-   volume boundary from the container.
-4. **Defense-in-depth granularity**: Because one container may serve multiple concurrent
-   tasks in the same workspace with different grants, the container's active mounts form
-   the **workspace permission ceiling** (the union of active grants in that workspace),
-   while Mixia Core continues enforcing **strict per-task capability checks** before
-   dispatching every tool call.
-5. **Host privileges & platform portability**: Dynamic `mount`/`umount` on native Linux
-   requires `CAP_SYS_ADMIN` on a small privileged host mount helper (never inside the
-   workspace container). On Docker Desktop (Windows WSL2 / macOS VM), mount propagation
-   must execute inside the Docker Linux VM rather than directly over host NTFS/APFS paths,
-   with container recreation or host-mediated transfers as a fallback where dynamic Linux
-   bind propagation is unavailable.
+- Expose only authorized working files, read-only by default. Keep configuration,
+  journals, credentials, repository metadata and runtime state outside the mount.
+  Protect `WORKSPACE.md` from command writes even if the task is a kernel.
+- Require `lock_scopes` as an explicit list of authorized workspace directories.
+  An empty list means read-only execution. Never infer scopes from command text.
+- Reserve all scopes before enabling writable submounts. Return structured lock and
+  permission errors to the caller. Run unprivileged with resource limits and no
+  network unless granted.
+- On cancellation or revocation, stop the execution and its descendants. Escalate
+  to environment destruction if necessary. Confirm termination and revoke writable
+  mounts before releasing locks. Reconcile orphaned processes before accepting
+  overlapping writes after a crash.
 
 ## 8. WORKSPACE.md
 
@@ -277,19 +217,10 @@ its changes. No kernel needs to hold the mutex during model inference.
 
 ### 9.1 Filesystem tools
 
-| Tool | Purpose |
-|---|---|
-| `fs.read` | Read limited file content |
-| `fs.write` | Write or modify limited file content |
-| `fs.create` | Create files or directories |
-| `fs.list` | Enumerate directory entries |
-| `fs.stat` | Inspect file metadata |
-| `fs.copy` | Copy within a workspace |
-| `fs.move` | Move within a workspace |
-| `fs.recycle` | Move files into recoverable storage |
-| `fs.lock` | Acquire an exclusive write lock |
-| `fs.unlock` | Release an owned lock |
-| `fs.locks` | Inspect accessible locks |
+Use `fs.read`, `fs.list` and `fs.stat` for inspection. `fs.create` creates files or
+directories and `fs.write` edits existing files. `fs.copy`, `fs.move` and `fs.recycle`
+operate within a workspace. Use `fs.lock`, `fs.unlock` and `fs.locks` to manage
+[task reservations](#10-file-locking).
 
 Resolve paths against authorized workspace roots. Prevent traversal, unauthorized
 absolute paths, and escapes through filesystem links.
@@ -338,21 +269,32 @@ and per-call limits.
 
 ## 10. File locking
 
-Ordinary files support explicit agent-managed locks on canonical workspace paths.
+All ordinary filesystem mutations in a runtime require exclusive path reservations.
+Authorization and path isolation apply independently. A lock confers no ability and
+children never inherit it. Authorized readers can continue while a writer holds a lock.
 
-```ts
-type FileLock = {
-    workspace_id: string;
-    path: string;
-    owner_tid: string;
-    acquired_at: number;
-};
-```
+| Mutation | Required reservation |
+|---|---|
+| Create, edit, recycle or restore | Affected file or directory |
+| Copy, including a global transfer | Destination tree |
+| Move, including a global transfer | Source and destination trees together |
+| Merge | All changed destination paths together |
+| Kernel knowledge update | Protected document under its revision mutex and write lock |
 
-Locks exclude other writers while allowing authorized reads. Block replacements,
-moves, deletion, and conflicting directory operations. Locks grant no filesystem
-permissions and do not pass to children. Acquisition supports timeouts.
+Operations reserve their targets automatically after authorization. Compare complete
+path segments within each workspace. A lock on `out` conflicts with `out/a` in
+either acquisition order, while `output` and sibling paths remain independent.
+A conflict returns `LOCKED` before any partial acquisition or mutation. Release
+operation locks on success or failure without dropping the caller's longer-lived locks.
 
-Release locks on explicit unlock, submission, or termination. During cancellation,
-wait for pending modifications to stop safely before release. Users must respect
-locks even in `global`. They can wait for release or cancel the owning task.
+Trusted packs can use `storage.mutate(id, path, owner, run)` for a single checked
+write. For multiple paths use `storage.locks.withWrites(owner, scopes, run)` and
+resolve each ordinary target through `storage.writable` inside the callback.
+An unreserved target now returns `DENIED`. Complete all writes before returning
+or settling the callback promise. Only explicit task locks publish path events.
+
+Use `fs.lock` to hold a path across calls. It supports cancellable waiting with a
+timeout. Release it with `fs.unlock` or on task submission or termination after
+outstanding work stops. Host mutations respect the same reservations, including in
+`global`. This in-memory coordination covers cooperating callers within a runtime.
+External commands will also require the mount enforcement described in §7.6.

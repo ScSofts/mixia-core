@@ -61,7 +61,7 @@ Most multi-agent frameworks treat orchestration, permissions, and context sharin
 - **Gitless snapshots & three-way merges**: Kernels can `fork` a workspace (copying files and `WORKSPACE.md` without active tasks, locks, or grants) and `merge` related workspaces back using common-ancestor three-way comparison that surfaces conflicting edits and directory conflicts for review.
 - **Protected `WORKSPACE.md` updates**: Only kernels may update `WORKSPACE.md`, enforced via a runtime mutex and optimistic SHA-256 revision checks so no kernel holds a lock during model inference.
 - **General tool-result limiting & `view` syscalls**: Every tool call receives a unique UUIDv7 `call_id`. Oversized outputs from any tool (including `fs.read`, `fs.list`, or custom packs) are capped by `[context.view]` (default **8,192 UTF-8 bytes or 300 lines**), stored in a private task-scoped `ViewStore` (bounded RAM cache + persisted `.views.jsonl` journal when persistence is enabled), and inspected on demand via `view-list`, `view-read` (line/offset seek & limit), `view-search` (literal search), and `view-match` (line-scoped regex match) with revocation rechecks. `fs.read` also retains an optional byte `offset` for lightweight chunked reads, while `fs.write` enforces the same byte/line write cap with SHA-256 revision checks. Cross-workspace transfers (`share.copy`, `share.move`) and `verify.asset` handle large binary files natively outside model context.
-- **Explicit exclusive write locks**: Agents and hosts coordinate overlapping paths with exclusive modification locks and concurrent reads. Cancellation waits for active operations to stop safely before releasing locks.
+- **Mandatory write locks** cover edits, transfers, recovery and merges. Each operation reserves all write paths together or returns `LOCKED`. Reads remain concurrent. Use `fs.lock` across calls. Cancellation waits for active work before releasing task locks.
 
 ### 4. Bounded Context Compaction, Private Recall & Checkpoints
 - **Structured immutable message journals**: Powered by `mixia-history`, each agent records typed content blocks (text, tool calls, grouped tool results, references) in private append-only JSON Lines streams with chronological forward/backward paging and literal search.
@@ -82,47 +82,26 @@ Most multi-agent frameworks treat orchestration, permissions, and context sharin
 ## Architecture
 
 ```text
-                      User Applications (Web / Desktop / IDE)
-                                         │
-                                     (Web API)
-                                         ▼
-                  ┌──────────────────────────────────────────────┐
-                  │       mixia-daemon (separate project)        │
-                  │  Version Manager · Process Supervisor        │
-                  │  Web API Gateway · server.heartbeat Monitor  │
-                  └──────────────────────┬───────────────────────┘
-                                         │ (JSON-RPC 2.0 over stdio)
-                                         ▼
-                         ┌───────────────┴───────────────┐
-                         │                               │
-                     Kernel A                        Kernel B
-                         │                               │
-                ┌────────┴────────┐             ┌────────┴────────┐
-                │                 │             │                 │
-            Worker A1         Worker A2     Worker B1         Worker B2
-                │
-          ┌─────┴─────┐
-          │           │
-     Worker A1.1  Worker A1.2
-
-═════════════════════════════════════ Mixia Runtime ═════════════════════════════════════
-
-   Syscall Dispatcher   ·   Event-Driven Scheduler   ·   Task Registry & Mailboxes
-   Ability Catalog      ·   Authorization Engine     ·   Context Compaction & ViewStore
-   Workspace Manager    ·   Exclusive File Locks     ·   Model Router & Event Stream
-
-═════════════════════════════════════════════════════════════════════════════════════════
-
-       Workspace A                 Workspace B                Global Workspace
-    (files, WORKSPACE.md)       (files, WORKSPACE.md)     (shared assets & templates)
+Trusted local client or planned mixia-daemon
+                    |
+           JSON-RPC 2.0 over stdio
+                    |
+             mixia-core (Node.js)
+             |-- Kernels and recursive worker trees
+             |-- Scheduler, syscalls, abilities and private history
+             |-- Trusted tools and model adapters
+             +-- Workspace manager and shared write locks
+                 |-- Project A (files and WORKSPACE.md)
+                 |-- Project B (files and WORKSPACE.md)
+                 +-- Global assets and templates
 ```
 
 ### Ecosystem: `mixia-core` & `mixia-daemon`
 
 Mixia separates the headless agent kernel from network-facing process management:
 
-- **`mixia-core`** *(this repository)* — Headless multi-agent runtime exposing a local JSON-RPC 2.0 (JSON Lines over stdio) interface with zero network listeners. Kernels and all of their workers run cooperatively inside the **same Node.js process**, and every task is **interruptible** with persisted checkpoints, histories, and `ViewStore` journals. Owns syscalls, authorization, workspaces, and (in Phase 9) Git `worktree` isolation + per-workspace Docker `node:vm` Ability Servers.
-- **`mixia-daemon`** *(separate project)* — Sits above `mixia-core` as its trusted local stdio supervisor to manage `mixia-core` versions, sustain long-lived kernel processes, **recover automatically from kernel process crashes** (detecting exit or `server.heartbeat` timeouts and resuming cleanly via `session.resume`), and expose Web APIs for user applications (web UIs, desktop apps, IDEs, and integrations).
+- **`mixia-core`** *(this repository)* — Headless multi-agent runtime exposing a local JSON-RPC 2.0 (JSON Lines over stdio) interface with zero network listeners. Kernels and all of their workers run cooperatively inside the **same Node.js process**, and every task is **interruptible** with persisted checkpoints, histories, and `ViewStore` journals. Core manages syscalls, authorization, workspaces and write locks, and runs trusted ability packs.
+- **`mixia-daemon`** is a planned companion project for stdio process supervision, heartbeat monitoring, session recovery, isolated execution and client Web APIs.
 
 ### Monorepo Packages
 
@@ -273,8 +252,8 @@ Mixia is engineered for explicit, auditable trust boundaries:
 - **Phases 1–5 (Core, Syscalls, Abilities, Workspaces, Filesystem & Sharing)**: Implemented and covered by automated unit tests.
 - **Phases 6–7 (Model Adapters & Headless JSON-RPC 2.0 Server)**: Implemented across 7 packages and 25 JSON-RPC 2.0 methods, verified with scripted provider runs and unit tests.
 - **Phase 8 (Persistence, Context Compaction & Recall)**: Checkpoints, session resume/delete, deterministic compaction, persisted tool-result views (`view-*`), and bounded task-scoped recall are implemented.
-- **Phase 9 (Designed — Git Worktrees, Docker Workspace Containers & `node:vm` Hot-Reload)**: Transitioning regular workspaces to independent Git repositories with `git worktree` forks, running hot-reloadable `node:vm` ability packs inside one standard Docker container per workspace, and dynamically updating container data-volume boundaries on permission changes via Linux `rshared` → `rslave` bind-mount propagation (see [docs/design/access.md](docs/design/access.md#76-container-runtime-and-dynamic-mount-boundaries)).
-- **Next milestones**: Live multi-worker website MVP acceptance with real model providers, Phase 9 Git/Docker/`node:vm` implementation, long-session compaction benchmarks, and machine-readable client schemas.
+- **Phase 9** implements [filesystem write locks](docs/design/access.md#10-file-locking). Planned work includes execution adapters, bidirectional RPC, separate daemon supervision, permission-isolated Bash, Python and Node.js environments, Git worktrees and privileged host tools.
+- **Next milestones** include live multi-worker website MVP acceptance, long-session compaction benchmarks and machine-readable client schemas.
 
 See the full roadmap and verification records in [docs/plan.md](docs/plan.md#15-implementation-roadmap).
 
