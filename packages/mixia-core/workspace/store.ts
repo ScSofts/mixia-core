@@ -40,11 +40,16 @@ export function createStorage(
         expected: string,
         content: string,
         range?: { mode?: unknown; start?: unknown; end?: unknown },
+        owner = 'user',
     ) {
         return exclusive(id, () => {
             check(id !== 'global', 'No global document')
             const path = file(id, knowledge)
-            return edit(path, { ...range, revision: expected, content }, viewPolicy).revision
+            return locks.withWrites(
+                owner,
+                [{ workspace_id: id, path: knowledge }],
+                () => edit(path, { ...range, revision: expected, content }, viewPolicy).revision,
+            )
         })
     }
 

@@ -38,22 +38,24 @@ export function contentTools(storage: Storage, policy: ViewPolicy = viewDefaults
             'Edit with expected revision. Range uses [start,end) byte offsets. Subject to context.view byte/line limits.',
             textEditFields,
             ({ revision, content, mode, start, end }, id, p, c) =>
-                edit(storage.writable(id, p, c.task.tid), { revision, content, mode, start, end }, policy),
+                storage.mutate(id, p, c.task.tid, (file) =>
+                    edit(file, { revision, content, mode, start, end }, policy),
+                ),
         ),
         tool(
             'create',
             'Create file or directory. Initial content is subject to context.view byte/line limits.',
             { content: z.string().optional(), directory: z.boolean().optional() },
-            (a, id, p, c) => {
-                const file = storage.writable(id, p, c.task.tid)
-                check(!inspect(file), 'Already exists')
-                if (a.directory === true) {
-                    return fs.mkdirSync(file)
-                }
-                const value = bounded(a.content ?? '', policy)
-                fs.writeFileSync(file, value, { flag: 'wx' })
-                return { revision: contentRevision(value) }
-            },
+            (a, id, p, c) =>
+                storage.mutate(id, p, c.task.tid, (file) => {
+                    check(!inspect(file), 'Already exists')
+                    if (a.directory === true) {
+                        return fs.mkdirSync(file)
+                    }
+                    const value = bounded(a.content ?? '', policy)
+                    fs.writeFileSync(file, value, { flag: 'wx' })
+                    return { revision: contentRevision(value) }
+                }),
         ),
     ]
 }

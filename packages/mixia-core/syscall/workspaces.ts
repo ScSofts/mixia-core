@@ -60,7 +60,7 @@ export function createWorkspaceCalls(
                 return structuredClone(s.todos)
             case 'knowledge-update': {
                 const edit = validate(textEditSchema, a, name)
-                return storage.update(workspace, edit.revision, edit.content, edit)
+                return storage.update(workspace, edit.revision, edit.content, edit, tid)
             }
             case 'workspace-create':
                 return storage.create(string(a.id))

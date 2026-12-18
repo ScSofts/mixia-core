@@ -53,8 +53,8 @@ export function createForks(
         const from = walk(origin),
             to = walk(destination)
         const report = planMerge(from, to, snapshot, review)
-        report.changes.forEach((path) => locks.writable(id, path, owner))
-        applyMerge(origin, destination, from, to, report.changes)
+        const scopes = report.changes.map((path) => ({ workspace_id: id, path }))
+        locks.withWrites(owner, scopes, () => applyMerge(origin, destination, from, to, report.changes))
         if (!report.conflicts.length) {
             atomic(cursor, JSON.stringify([...from]))
         }
