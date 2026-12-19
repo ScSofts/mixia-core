@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import process from 'node:process'
 import { URL } from 'node:url'
 import { createRuntime, defaults, processAgents } from 'mixia-core'
-import { createScheduler } from '../packages/mixia-core/dist/scheduler/admission.js'
-import { createApi } from '../packages/mixia-cli/dist/api/index.js'
+import { createScheduler } from '../packages/core/mixia-core/dist/scheduler/admission.js'
+import { createApi } from '../packages/apps/mixia-cli/dist/api/index.js'
 import { temporaryDirectory } from './fixture.mjs'
 
 test(

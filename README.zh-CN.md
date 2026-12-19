@@ -7,7 +7,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Protocol](https://img.shields.io/badge/Protocol-JSON--RPC%202.0-0A66C2)](docs/api.md)
-[![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-7%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
+[![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-9%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **运行时代码级安全强制 · 层级任务委派 · 隔离工作区 · 私有有界上下文回溯**
@@ -82,40 +82,50 @@
 ## 系统架构
 
 ```text
-受信任的本地客户端或规划中的 mixia-daemon
+多客户端（CLI、Web UI、IDE、脚本）
                     |
-           基于 stdio 的 JSON-RPC 2.0
+    HTTP + WebSocket JSON-RPC 2.0（Bearer 鉴权 / 一次性 WS 票据）
                     |
-             mixia-core (Node.js)
-             |-- 独立 Kernel 进程与共享 Worker 进程池
-             |-- 调度器、系统调用、权限与私有历史
-             |-- 受信任的工具与私有进程间通信
-             +-- 工作区管理与共享写锁
-                 |-- 项目 A（文件与 WORKSPACE.md）
-                 |-- 项目 B（文件与 WORKSPACE.md）
-                 +-- 全局素材与模板
+          mixia-daemon (packages/apps/mixia-daemon)
+          |-- 目录初始化（--init）、secrets.env 与 auth.token
+          |-- 核心版本注册表与支持自动回滚的排空热切换
+          |-- 心跳探测、指数退避重启、熔断器与对账钩子
+          +-- 多客户端事件广播与中断会话恢复追踪
+                    |
+          基于 stdio 的双向 JSON-RPC 2.0（mixia-rpc）
+                    |
+          mixia-cli / mixia-core (Node.js)
+          |-- 独立 Kernel 进程与共享 Worker 进程池
+          |-- 调度器、系统调用、权限与私有历史
+          |-- 受信任的工具与私有进程间通信
+          +-- 工作区管理与共享写锁
+              |-- 项目 A（文件与 WORKSPACE.md）
+              |-- 项目 B（文件与 WORKSPACE.md）
+              +-- 全局素材与模板
 ```
 
 ### 生态分层：`mixia-core` 与 `mixia-daemon`
 
-Mixia 将无头 Agent 内核与面向网络的服务管理解耦为两个独立项目：
+Mixia 将无头 Agent 内核与宿主生命周期及面向网络的服务监管清晰解耦：
 
-- **`mixia-core`** 在本地 CLI 中通过 stdio 提供 JSON-RPC 2.0 服务。每个 Kernel 和每个已分配的 Worker 各用一个独立的 Node.js 子进程执行模型决策。主进程负责调度、私有历史、权限、受信任的工具和工作区写锁。子进程崩溃时，运行时会清理受影响的任务树。主进程和受信任的工具仍共享故障风险。嵌入模式默认在宿主进程执行回调。
-- **`mixia-daemon`**（规划中的独立项目）将通过标准输入输出管理核心进程、监测心跳、恢复会话、监管隔离执行环境，并向客户端提供 Web API。
+- **`mixia-core` / `mixia-cli`** 基于 `mixia-rpc` 通过本地 stdio 提供精简的无头 JSON-RPC 2.0 服务。每个 Kernel 和每个已分配的 Worker 各用一个独立的 Node.js 子进程执行模型决策。主进程负责调度、私有历史、权限、受信任的工具和工作区写锁；嵌入模式默认在宿主进程执行回调。
+- **`mixia-daemon`** 负责数据目录初始化（`--init`）、托管密钥文件（`secrets.env`）、Bearer 令牌鉴权与一次性 WebSocket 票据、`mixia-core` 版本注册表与带自动回滚的排空切换、子进程心跳监督、对账与崩溃恢复（绝不自动重放中断副作用），以及支持多客户端并发的 HTTP + WebSocket JSON-RPC 2.0 网关。
 
 ### Monorepo 包结构
 
-Mixia 由 7 个 TypeScript Yarn Classic Workspace 包组成，采用严格的项目引用且无循环依赖：
+Mixia 由 9 个按架构分层组织的 TypeScript Yarn Classic Workspace 包组成（`packages/core/*`、`packages/packs/*`、`packages/providers/*`、`packages/apps/*`），采用严格的项目引用且无循环依赖：
 
-| 包名 | 职责 |
-|---|---|
-| [`mixia-core`](packages/mixia-core) | 独立于模型与界面的核心运行时：契约、Zod 4 Schema、任务注册表、调度器、系统调用、鉴权、工作区、文件锁、压缩与回溯 |
-| [`mixia-history`](packages/mixia-history) | 通用类型化追加写 JSON Lines 流、序列索引、双向游标分页与字面量搜索 |
-| [`mixia-cli`](packages/mixia-cli) | 基于 stdio 的无头 JSON-RPC 2.0 服务端、进程租约、27 个 API 方法（含 `server.heartbeat`）与依赖装配 |
-| [`mixia-config`](packages/mixia-config) | `$DATA_DIR` 初始化、内置模板、TOML 解析校验、Worker/技能加载与受控的 `config.global` 能力包 |
-| [`mixia-fs`](packages/mixia-fs) | 有界 UTF-8 文件操作（`fs.*`）、锁工具、可恢复回收站与 SHA-256 资产校验（`verify.asset`） |
-| [`mixia-share`](packages/mixia-share) | 带方向权限校验的跨工作区原生文件传输（`share.copy`、`share.move`），无损保留二进制内容 |
-| [`mixia-openai`](packages/mixia-openai) | OpenAI Responses API 与 OpenAI 兼容 Chat Completions 适配器，负责结构化消息转换与用量上报 |
+| 分层 | 包名 | 职责 |
+|---|---|---|
+| Core | [`mixia-history`](packages/core/mixia-history) | 通用类型化追加写 JSON Lines 流、序列索引、双向游标分页与字面量搜索 |
+| Core | [`mixia-rpc`](packages/core/mixia-rpc) | 双向 JSON-RPC 2.0 JSON Lines 传输层：有界帧读取、`rpc.hello` 能力协商、超时、`rpc.cancel`、排空与流背压 |
+| Core | [`mixia-core`](packages/core/mixia-core) | 独立于模型与界面的核心运行时：契约、Zod 4 Schema、任务注册表、调度器、系统调用、鉴权、工作区、文件锁、压缩与回溯 |
+| Core | [`mixia-config`](packages/core/mixia-config) | 运行时 TOML 解析校验、Worker/技能加载与受控的 `config.global` 能力包 |
+| Packs | [`mixia-fs`](packages/packs/mixia-fs) | 有界 UTF-8 文件操作（`fs.*`）、锁工具、可恢复回收站与 SHA-256 资产校验（`verify.asset`） |
+| Packs | [`mixia-share`](packages/packs/mixia-share) | 带方向权限校验的跨工作区原生文件传输（`share.copy`、`share.move`），无损保留二进制内容 |
+| Providers | [`mixia-openai`](packages/providers/mixia-openai) | OpenAI Responses API 与 OpenAI 兼容 Chat Completions 适配器，负责结构化消息转换与用量上报 |
+| Apps | [`mixia-cli`](packages/apps/mixia-cli) | 基于 `mixia-rpc` 的精简无头 JSON-RPC 2.0 stdio 核心服务端、`.cli.pid` 租约、`server.drain` 与全部核心 API |
+| Apps | [`mixia-daemon`](packages/apps/mixia-daemon) | 宿主生命周期管理：`--init` 初始化、`secrets.env`、Bearer 鉴权、核心版本注册/切换、进程监督、崩溃恢复与 HTTP + WebSocket 网关 |
 
 ---
 
@@ -133,24 +143,32 @@ yarn install --frozen-lockfile
 yarn build
 ```
 
-### 2. 初始化私有数据目录
+### 2. 初始化私有 Mixia 主目录
 
-首次运行需初始化 `$DATA_DIR`，写入默认 `config.toml`、`SOUL.md`、`memory.md`、Worker 模板、示例技能及 `global` 工作区（重复执行会保留已有修改）：
+首次运行通过 `mixia-daemon --init` 初始化 `$DATA_DIR`，写入默认 `config.toml`、`SOUL.md`、`memory.md`、Worker 模板、示例技能、`global` 工作区以及 `$DATA_DIR/daemon/`（`daemon.toml`、`secrets.env`、`auth.token`、`versions.json`）；重复执行会保留已有修改：
 
 ```powershell
 $DATA_DIR = Join-Path $PWD ".mixia"
-node packages/mixia-cli/bin.js --init --path $DATA_DIR
+node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
 ```
 
-> 若已将 `mixia` 加入 `PATH`，也可直接运行 `mixia --init --path $DATA_DIR` 与 `mixia --path $DATA_DIR website`。
+> 若已将工作区可执行文件加入 `PATH`，可直接运行 `mixia-daemon --init --path $DATA_DIR`、`mixia-daemon --path $DATA_DIR`，或使用 `mixia --path $DATA_DIR website` 直接启动无头 stdio 核心服务端。
 
-### 3. 配置模型提供商并启动服务
+### 3. 配置模型提供商并启动守护进程（或直连核心 CLI）
+
+将模型密钥写入 `$DATA_DIR/daemon/secrets.env`（如 `OPENAI_API_KEY=...` 或 `MIXIA_CHAT_ENDPOINT=...` / `MIXIA_CHAT_KEY=...`），然后启动 `mixia-daemon`：
+
+```powershell
+node packages/apps/mixia-daemon/bin.js --path $DATA_DIR
+```
+
+或者无需守护进程，直接运行无头 stdio 核心服务：
 
 **OpenAI Responses API：**
 
 ```powershell
 $env:OPENAI_API_KEY = "<your-api-key>"
-node packages/mixia-cli/bin.js --path $DATA_DIR website
+node packages/apps/mixia-cli/bin.js --path $DATA_DIR website
 ```
 
 **OpenAI 兼容 Chat Completions 接口：**
@@ -159,10 +177,10 @@ node packages/mixia-cli/bin.js --path $DATA_DIR website
 $env:MIXIA_CHAT_ENDPOINT = "https://your-provider.example/v1/chat/completions"
 $env:MIXIA_MODEL = "your-model-name"
 $env:MIXIA_CHAT_KEY = "<optional-api-key>"
-node packages/mixia-cli/bin.js --path $DATA_DIR website
+node packages/apps/mixia-cli/bin.js --path $DATA_DIR website
 ```
 
-可选设置 `MIXIA_INPUT_PRICE` 与 `MIXIA_OUTPUT_PRICE`（每百万 Token 单价）以启用费用统计与预算限制。`OPENAI_API_KEY` 绝不会被转发给 `MIXIA_CHAT_ENDPOINT`。完整 TOML 配置、Worker 预设与上下文预算说明见 [docs/configuration.md](docs/configuration.md)。
+可选设置 `MIXIA_INPUT_PRICE` 与 `MIXIA_OUTPUT_PRICE`（每百万 Token 单价）以启用费用统计与预算限制。`OPENAI_API_KEY` 绝不会被转发给 `MIXIA_CHAT_ENDPOINT`。完整配置与守护进程网关说明见 [docs/configuration.md](docs/configuration.md) 与 [docs/daemon.md](docs/daemon.md)。
 
 ### 4. 使用 `server.heartbeat` 检查连接
 
@@ -252,9 +270,7 @@ Mixia 致力于提供清晰、可审计的信任边界：
 - **第 1–5 阶段（核心运行时、系统调用、能力体系、工作区、文件系统与共享传输）**：已完成并通过自动化单元测试。
 - **第 6–7 阶段（模型适配器与无头 JSON-RPC 2.0 服务端）**：已完成 7 个包与 27 个 JSON-RPC 2.0 方法，并通过脚本化模型响应与单元测试验证。
 - **第 8 阶段（持久化、上下文压缩与回溯）**：已实现会话检查点、恢复/删除、确定性压缩、持久化工具结果视图（`view-*`）与受权限校验的私有回溯。
-- **第 9 阶段**已实现[文件系统写锁](docs/design/access.md#10-file-locking)。执行适配器、双向 RPC、独立守护进程、按授权范围隔离的 Bash、Python 和 Node.js 环境、Git 工作树与特权宿主工具仍在规划中。
-  [共享 Worker 池](docs/design/worker-and-container-sharing.md)按需扩缩，默认最多 4 个 Worker。使用 `worker.pool` 查看状态，使用 `worker.resize` 调整上限。运行时检查任务等待、权限请求与写锁间的循环依赖。Docker 容器仍在规划中。
-  缩容时允许当前轮次完成，所有后续轮次都受新上限约束。嵌入式宿主可调用 `await runtime.close()` 停止所有任务树并等待代理退出。CLI 启动时校验模型服务配置，并将代理服务器和证书设置传给可信子进程。
+- **第 9 阶段**已实现[文件系统写锁](docs/design/access.md#10-file-locking)（9.1）、[共享 Worker 池](docs/design/worker-and-container-sharing.md)（9.1a）、双向 `mixia-rpc` 传输层（9.3）以及 [`mixia-daemon`](docs/daemon.md)（9.4，涵盖 `--init` 初始化、心跳监管、无自动重放崩溃恢复、带自动回滚的核心版本切换、`secrets.env` 隔离与多客户端 HTTP + WebSocket JSON-RPC 2.0 网关）。执行适配器（9.2）、Docker 沙箱（9.5–9.6）、Git 工作树（9.7）与特权宿主工具（9.8）将在后续推进。
 - **后续里程碑**包括真实模型多 Worker 网站 MVP 验证、长会话压缩评估和机器可读的客户端 Schema。
 
 详细阶段状态与验证记录请参阅 [docs/plan.md](docs/plan.md#15-implementation-roadmap)。
@@ -265,7 +281,8 @@ Mixia 致力于提供清晰、可审计的信任边界：
 
 | 文档 | 内容概览 |
 |---|---|
-| [API 参考（JSON-RPC 2.0）](docs/api.md) | 协议规范、错误码、通知、批量请求、`server.heartbeat` 与全部 27 个方法 |
+| [守护进程参考（`mixia-daemon`）](docs/daemon.md) | 主目录 `--init`、`daemon.toml`、`secrets.env`、Bearer 鉴权、版本注册/切换、崩溃恢复与 HTTP/WS 网关 |
+| [API 参考（JSON-RPC 2.0）](docs/api.md) | 协议规范、错误码、通知、批量请求、`rpc.hello`、`server.heartbeat`、`server.drain` 与全部核心方法 |
 | [数据目录与配置](docs/configuration.md) | `$DATA_DIR` 结构、`config.toml`、上下文预算、Worker、技能与 `config.global` |
 | [架构与路线图](docs/plan.md) | 包划分、各阶段进度、验证记录、场景清单与下一步计划 |
 | [Agent、任务与系统调用](docs/design/agents.md) | Kernel/Worker 模型、任务生命周期、交付物、递归委派与核心系统调用 |

@@ -6,12 +6,16 @@
     "node": ">=22.18"
   },
   "workspaces": [
-    "packages/*"
+    "packages/core/*",
+    "packages/packs/*",
+    "packages/providers/*",
+    "packages/apps/*"
   ],
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b --pretty false",
-    "start": "tsc -b && node packages/mixia-cli/dist/index.js",
+    "start": "tsc -b && node packages/apps/mixia-cli/dist/index.js",
+    "daemon": "tsc -b && node packages/apps/mixia-daemon/dist/cli.js",
     "lint": "eslint . --max-warnings 0",
     "format": "eslint . --fix --max-warnings 0 && prettier --write .",
     "format:check": "prettier --check .",

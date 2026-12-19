@@ -7,7 +7,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Protocol](https://img.shields.io/badge/Protocol-JSON--RPC%202.0-0A66C2)](docs/api.md)
-[![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-7%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
+[![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-9%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **Runtime-enforced security. Hierarchical delegation. Isolated workspaces. Private bounded recall.**
@@ -82,40 +82,50 @@ Most multi-agent frameworks treat orchestration, permissions, and context sharin
 ## Architecture
 
 ```text
-Trusted local client or planned mixia-daemon
+Clients (CLI, Web UI, IDE, Scripts)
                     |
-           JSON-RPC 2.0 over stdio
+    HTTP + WebSocket JSON-RPC 2.0 (Bearer Auth / WS Tickets)
                     |
-             mixia-core (Node.js)
-             |-- Dedicated kernel processes and a shared worker process pool
-             |-- Scheduler, syscalls, abilities and private history
-             |-- Trusted tools and private agent IPC
-             +-- Workspace manager and shared write locks
-                 |-- Project A (files and WORKSPACE.md)
-                 |-- Project B (files and WORKSPACE.md)
-                 +-- Global assets and templates
+          mixia-daemon (packages/apps/mixia-daemon)
+          |-- Home initialization (--init), secrets.env & auth.token
+          |-- Core version registry & drain-and-swap switcher with rollback
+          |-- Heartbeat monitor, backoff, circuit breaker & reconcilers
+          +-- Multi-client event hub & interrupted-session recovery store
+                    |
+          Bidirectional JSON-RPC 2.0 over stdio (mixia-rpc)
+                    |
+          mixia-cli / mixia-core (Node.js)
+          |-- Dedicated kernel processes and a shared worker process pool
+          |-- Scheduler, syscalls, abilities and private history
+          |-- Trusted tools and private agent IPC
+          +-- Workspace manager and shared write locks
+              |-- Project A (files and WORKSPACE.md)
+              |-- Project B (files and WORKSPACE.md)
+              +-- Global assets and templates
 ```
 
 ### Ecosystem: `mixia-core` & `mixia-daemon`
 
-Mixia separates the headless agent kernel from network-facing process management:
+Mixia separates the headless agent kernel from host lifecycle and network-facing process supervision:
 
-- **`mixia-core`** coordinates the local JSON-RPC 2.0 CLI. Each kernel and each occupied worker slot runs model decisions in its own Node.js child process. Core owns private history, scheduling, authority, trusted tools and workspace locks. A child crash triggers cleanup of the affected subtree. Core and trusted packs still share a failure boundary. Embedded callbacks run in the host by default.
-- **`mixia-daemon`** is a planned companion project for stdio process supervision, heartbeat monitoring, session recovery, isolated execution and client Web APIs.
+- **`mixia-core` / `mixia-cli`** coordinates the local JSON-RPC 2.0 stdio server (`mixia-rpc`). Each kernel and each occupied worker slot runs model decisions in its own Node.js child process. Core owns private history, scheduling, authority, trusted tools and workspace locks. A child crash triggers cleanup of the affected subtree. Embedded callbacks run in the host by default.
+- **`mixia-daemon`** owns home initialization (`--init`), daemon-managed provider secrets (`secrets.env`), bearer authentication and single-use WebSocket tickets, `mixia-core` version registry and atomic drain-and-swap switching, stdio process supervision, heartbeat monitoring, reconcilers, interrupted-session recovery (without replaying side effects), and the multi-client HTTP + WebSocket JSON-RPC 2.0 gateway.
 
 ### Monorepo Packages
 
-Mixia is organized into seven TypeScript Yarn Classic workspaces with strict project references and zero circular dependencies:
+Mixia is organized into nine TypeScript Yarn Classic workspaces grouped by architectural layer (`packages/core/*`, `packages/packs/*`, `packages/providers/*`, `packages/apps/*`) with strict project references and zero circular dependencies:
 
-| Package | Responsibility |
-|---|---|
-| [`mixia-core`](packages/mixia-core) | Provider- and UI-independent runtime: contracts, Zod 4 schemas, task registry, scheduler, syscalls, authorization, workspaces, locks, compaction, and recall |
-| [`mixia-history`](packages/mixia-history) | Generic typed append-only JSON Lines streams, sequence indexing, bidirectional cursor pagination, and literal search |
-| [`mixia-cli`](packages/mixia-cli) | Headless JSON-RPC 2.0 server over stdio, process lease, 27 API methods (including `server.heartbeat`), and dependency wiring |
-| [`mixia-config`](packages/mixia-config) | `$DATA_DIR` initialization, bundled templates, TOML decoding/validation, worker/skill loading, and authorized `config.global` pack |
-| [`mixia-fs`](packages/mixia-fs) | Bounded UTF-8 filesystem tools (`fs.*`), lock tools, recoverable recycling, and SHA-256 `verify.asset` pack |
-| [`mixia-share`](packages/mixia-share) | Directional cross-workspace native file transfers (`share.copy`, `share.move`) preserving binary payloads |
-| [`mixia-openai`](packages/mixia-openai) | OpenAI Responses API and OpenAI-compatible Chat Completions provider adapters with structured message translation and usage reporting |
+| Layer | Package | Responsibility |
+|---|---|---|
+| Core | [`mixia-history`](packages/core/mixia-history) | Generic typed append-only JSON Lines streams, sequence indexing, bidirectional cursor pagination, and literal search |
+| Core | [`mixia-rpc`](packages/core/mixia-rpc) | Bidirectional JSON-RPC 2.0 JSON Lines transport: bounded framing, `rpc.hello` capability negotiation, deadlines, `rpc.cancel`, drain, and backpressure |
+| Core | [`mixia-core`](packages/core/mixia-core) | Provider- and UI-independent runtime: contracts, Zod 4 schemas, task registry, scheduler, syscalls, authorization, workspaces, locks, compaction, and recall |
+| Core | [`mixia-config`](packages/core/mixia-config) | Runtime TOML decoding/validation, worker/skill loading, and the authorized `config.global` pack |
+| Packs | [`mixia-fs`](packages/packs/mixia-fs) | Bounded UTF-8 filesystem tools (`fs.*`), lock tools, recoverable recycling, and SHA-256 `verify.asset` pack |
+| Packs | [`mixia-share`](packages/packs/mixia-share) | Directional cross-workspace native file transfers (`share.copy`, `share.move`) preserving binary payloads |
+| Providers | [`mixia-openai`](packages/providers/mixia-openai) | OpenAI Responses API and OpenAI-compatible Chat Completions provider adapters with structured message translation and usage reporting |
+| Apps | [`mixia-cli`](packages/apps/mixia-cli) | Lean headless JSON-RPC 2.0 core stdio server over `mixia-rpc`, `.cli.pid` lease, graceful `server.drain`, and 27+ API methods |
+| Apps | [`mixia-daemon`](packages/apps/mixia-daemon) | Host lifecycle manager: `--init` home scaffolding, `secrets.env`, bearer auth, core version registry/switcher, process supervision, crash recovery, and HTTP + WebSocket gateway |
 
 ---
 
@@ -133,24 +143,32 @@ yarn install --frozen-lockfile
 yarn build
 ```
 
-### 2. Initialize a Private Data Directory
+### 2. Initialize a Private Mixia Home
 
-Initialize `$DATA_DIR` once to install the default `config.toml`, `SOUL.md`, `memory.md`, worker templates, starter skill, and `global` workspace. Existing files are preserved if re-run.
+Initialize `$DATA_DIR` once via `mixia-daemon --init` to install the default `config.toml`, `SOUL.md`, `memory.md`, worker templates, starter skill, `global` workspace, and `$DATA_DIR/daemon/` (`daemon.toml`, `secrets.env`, `auth.token`, `versions.json`). Existing files are preserved if re-run.
 
 ```powershell
 $DATA_DIR = Join-Path $PWD ".mixia"
-node packages/mixia-cli/bin.js --init --path $DATA_DIR
+node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
 ```
 
-> With `mixia` linked on `PATH`, you can run `mixia --init --path $DATA_DIR` and `mixia --path $DATA_DIR website`.
+> With workspace bins linked on `PATH`, you can run `mixia-daemon --init --path $DATA_DIR`, `mixia-daemon --path $DATA_DIR`, or run the headless stdio server directly via `mixia --path $DATA_DIR website`.
 
-### 3. Configure a Model Provider and Start the Server
+### 3. Configure a Model Provider and Start the Daemon (or Core CLI)
+
+Store provider keys in `$DATA_DIR/daemon/secrets.env` (e.g., `OPENAI_API_KEY=...` or `MIXIA_CHAT_ENDPOINT=...` / `MIXIA_CHAT_KEY=...`) and start `mixia-daemon`:
+
+```powershell
+node packages/apps/mixia-daemon/bin.js --path $DATA_DIR
+```
+
+Or run the headless stdio core server directly without the daemon:
 
 **OpenAI Responses API:**
 
 ```powershell
 $env:OPENAI_API_KEY = "<your-api-key>"
-node packages/mixia-cli/bin.js --path $DATA_DIR website
+node packages/apps/mixia-cli/bin.js --path $DATA_DIR website
 ```
 
 **OpenAI-compatible Chat Completions endpoint:**
@@ -159,10 +177,10 @@ node packages/mixia-cli/bin.js --path $DATA_DIR website
 $env:MIXIA_CHAT_ENDPOINT = "https://your-provider.example/v1/chat/completions"
 $env:MIXIA_MODEL = "your-model-name"
 $env:MIXIA_CHAT_KEY = "<optional-api-key>"
-node packages/mixia-cli/bin.js --path $DATA_DIR website
+node packages/apps/mixia-cli/bin.js --path $DATA_DIR website
 ```
 
-Optional pricing variables `MIXIA_INPUT_PRICE` and `MIXIA_OUTPUT_PRICE` (currency units per million tokens) enable runtime cost tracking and budget enforcement. The OpenAI key is never forwarded to `MIXIA_CHAT_ENDPOINT`. See [docs/configuration.md](docs/configuration.md) for all TOML settings, worker presets, and context budgets.
+Optional pricing variables `MIXIA_INPUT_PRICE` and `MIXIA_OUTPUT_PRICE` (currency units per million tokens) enable runtime cost tracking and budget enforcement. The OpenAI key is never forwarded to `MIXIA_CHAT_ENDPOINT`. See [docs/configuration.md](docs/configuration.md) and [docs/daemon.md](docs/daemon.md) for all TOML settings, secrets handling, worker presets, and gateway endpoints.
 
 ### 4. Verify Connection with `server.heartbeat`
 
@@ -252,9 +270,7 @@ Mixia is engineered for explicit, auditable trust boundaries:
 - **Phases 1–5 (Core, Syscalls, Abilities, Workspaces, Filesystem & Sharing)**: Implemented and covered by automated unit tests.
 - **Phases 6–7 (Model Adapters & Headless JSON-RPC 2.0 Server)**: Implemented across 7 packages and 27 JSON-RPC 2.0 methods, verified with scripted provider runs and unit tests.
 - **Phase 8 (Persistence, Context Compaction & Recall)**: Checkpoints, session resume/delete, deterministic compaction, persisted tool-result views (`view-*`), and bounded task-scoped recall are implemented.
-- **Phase 9** implements [filesystem write locks](docs/design/access.md#10-file-locking). Planned work includes execution adapters, bidirectional RPC, separate daemon supervision, permission-isolated Bash, Python and Node.js environments, Git worktrees and privileged host tools.
-  The [shared worker pool](docs/design/worker-and-container-sharing.md) scales on demand to four workers by default. Inspect it with `worker.pool` and change its maximum with `worker.resize`. Core checks child waits, approvals and write locks for cycles. Docker containers remain planned.
-  Shrinking lets active turns finish and applies the new limit to every subsequent turn. Embedded hosts can call `await runtime.close()` to stop all task trees and drain agents. The CLI validates provider settings at startup and passes proxy and certificate settings to trusted child processes.
+- **Phase 9** implements [filesystem write locks](docs/design/access.md#10-file-locking) (9.1), the [shared worker pool](docs/design/worker-and-container-sharing.md) (9.1a), bidirectional `mixia-rpc` transport (9.3), and [`mixia-daemon`](docs/daemon.md) (9.4) with home initialization (`--init`), heartbeat supervision, crash recovery without auto-replay, version switching with rollback, `secrets.env` isolation, and a multi-client HTTP + WebSocket JSON-RPC 2.0 gateway. Planned work includes execution adapters (9.2), permission-isolated Bash, Python and Node.js Docker sandboxes (9.5–9.6), Git worktrees (9.7) and privileged host tools (9.8).
 - **Next milestones** include live multi-worker website MVP acceptance, long-session compaction benchmarks and machine-readable client schemas.
 
 See the full roadmap and verification records in [docs/plan.md](docs/plan.md#15-implementation-roadmap).
@@ -265,7 +281,8 @@ See the full roadmap and verification records in [docs/plan.md](docs/plan.md#15-
 
 | Document | Contents |
 |---|---|
-| [API Reference (JSON-RPC 2.0)](docs/api.md) | Wire protocol, error codes, notifications, batches, `server.heartbeat`, and all 27 methods |
+| [Daemon Reference (`mixia-daemon`)](docs/daemon.md) | Home `--init`, `daemon.toml`, `secrets.env`, bearer auth, version registry/switching, recovery, and HTTP/WS gateway |
+| [API Reference (JSON-RPC 2.0)](docs/api.md) | Wire protocol, error codes, notifications, batches, `rpc.hello`, `server.heartbeat`, `server.drain`, and all core methods |
 | [Data Directory & Configuration](docs/configuration.md) | `$DATA_DIR` layout, `config.toml`, context budgets, workers, skills, and `config.global` |
 | [Architecture & Roadmap](docs/plan.md) | Package layout, phase status, verification history, scenario checklist, and next steps |
 | [Agents, Tasks & Syscalls](docs/design/agents.md) | Kernel/worker model, task lifecycle, deliverables, recursive delegation, and core syscalls |

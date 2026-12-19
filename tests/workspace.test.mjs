@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import { writeFile } from 'node:fs/promises'
 import { contentRevision, createStorage, edit, readChunk, readText, viewDefaults } from 'mixia-core'
 import { filesystem } from 'mixia-fs'
-import { createRevisionCache } from '../packages/mixia-core/dist/workspace/revision-cache.js'
-import { planMerge } from '../packages/mixia-core/dist/workspace/merge.js'
+import { createRevisionCache } from '../packages/core/mixia-core/dist/workspace/revision-cache.js'
+import { planMerge } from '../packages/core/mixia-core/dist/workspace/merge.js'
 import { temporaryDirectory } from './fixture.mjs'
 
 test('a deleted directory conflicts with a new descendant and blocks unrelated writes', () => {

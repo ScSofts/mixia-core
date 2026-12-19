@@ -24,7 +24,7 @@ is insufficient.
 
 ## Message contract
 
-Core owns the [Zod schemas](../../packages/mixia-core/schema/message/index.ts).
+Core owns the [Zod schemas](../../packages/core/mixia-core/schema/message/index.ts).
 Each agent maintains an ordered, private `MessageList`. A message has a UUID,
 role, runtime-assigned sender, creation time and an array of typed content
 blocks. Optional fields record a reply ID, usage and required grants. A delivery
@@ -109,7 +109,7 @@ Without a message ID, `context-read` uses the last compacted record. Use
 
 ## Implementation sequence
 
-Paths are relative to `packages/mixia-core` unless noted otherwise.
+Paths are relative to `packages/core/mixia-core` unless noted otherwise.
 
 | Phase | Change points | Work |
 |---|---|---|
