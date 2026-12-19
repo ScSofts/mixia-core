@@ -48,9 +48,10 @@ inference, provider limits, worker availability, tool execution, permission requ
 contention, cancellation, and parent notifications. Waiting tasks release inference
 capacity.
 
-Every task is interruptible via `AbortSignal` and persists checkpoints and private
-journals so that if a `mixia-core` process crashes, **`mixia-daemon`** can restart the
-runtime and recover cleanly via `session.resume`.
+Task cancellation propagates via `AbortSignal`. Drain active operations and child
+tasks before releasing task locks. With persistence enabled, private journals and
+checkpoints support `session.resume`. The planned [daemon supervision protocol](agents.md#21-process-model-and-crash-recovery)
+extends cancellation and recovery to external processes.
 
 ### 12.2 Runtime limits
 

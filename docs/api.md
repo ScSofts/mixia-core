@@ -11,10 +11,9 @@ all workspaces, grant abilities and resume saved sessions in this home. Keep the
 streams private. The process opens no network listener. Use a separate `MIXIA_HOME`
 for each trust boundary.
 
-For multi-client access, Web APIs, persistent kernel process supervision and
-`mixia-core` version management, run the separate **`mixia-daemon`** companion
-project as the trusted local stdio client (using `server.heartbeat` for liveness
-checks and `session.resume` for recovery).
+The [planned daemon](design/agents.md#21-process-model-and-crash-recovery) will use
+this interface for supervision, including `server.heartbeat` and `session.resume`.
+The current server requires no daemon.
 
 ## Messages
 
@@ -148,7 +147,7 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `permission.list` | — | Pending requests addressed to the user, including reasons |
 | `permission.decide` | `request_id`, `approve` | Approve or deny with a JSON boolean |
 | `permission.grant`, `permission.revoke` | `tid`, `abilities` | Change task authority |
-| `lock.list` | [`workspace_id`] | Locks across all workspaces or in one workspace |
+| `lock.list` | [`workspace_id`] | Active write locks across all workspaces or in one workspace |
 | `session.list` | — | Checkpoint IDs, workspaces, creation times and statuses |
 | `session.resume` | `tid`, `prompt`, [`abilities`] | Start a new kernel in the saved workspace using the prior kernel's context |
 | `workspace.list` | — | Regular workspace IDs |
@@ -160,6 +159,15 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `global.export` | `source`, `destination`, [`workspace_id`] | Copy a global path into the workspace |
 | `global.recycle` | `path` | Recycle a global path and return its recovery key |
 | `file.restore` | `key`, `path`, [`workspace_id`] | Restore in the original workspace, including `global` |
+
+Workspace I/O is asynchronous. Wait for a successful response before issuing a
+dependent request. Notifications have no completion reply. Independent operations
+can finish out of order. A fork or merge requires exclusive use of the affected
+trees while it runs. Other operations on those trees can return `LOCKED`.
+
+Host transfers, recycle, restore and merge reserve their write targets automatically.
+On `LOCKED` (`-32005`), no changes are applied. Wait for the owner or cancel its task
+before retrying. See [file locking](design/access.md#10-file-locking).
 
 `server.heartbeat` returns lightweight operational metadata only and never blocks on
 pending `task.wait` calls, allowing clients to monitor connection liveness, server

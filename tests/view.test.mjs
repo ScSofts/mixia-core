@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { createRuntime } from 'mixia-core'
 import { filesystem } from 'mixia-fs'
 import { z } from 'zod'
@@ -11,17 +11,18 @@ import { temporaryDirectory } from './fixture.mjs'
 const call = (name, args = {}) => ({ calls: [{ name, args }] })
 const done = { deliverable: { summary: 'done', artifacts: [], verification: [], remaining_issues: [] } }
 
-test('general tool-result limit and view syscalls support seek, limit, search, regex and optional offset', async (t) => {
-    const lines = Array.from({ length: 350 }, (_, i) => `line-${i + 1} value=${i + 1}`)
+test('file-backed views access full files beyond the initial page with positional reads and streaming scans', async (t) => {
+    const lines = Array.from({ length: 350 }, (_, i) => `line-${i + 1} ${'x'.repeat(24)} value=${i + 1}`)
     lines[339] = 'export function handleSeed() { return "🌱" }'
     lines[345] = 'const marker = "NEEDLE-ALPHA"'
     const body = lines.join('\n') + '\n'
 
     let fileCallId
     let listCallId
-    let fileRevision
+    let readOffset
+    let next
 
-    /** Drive fs.read, view-match, view-search, view-read, offset read and non-fs limiting. */
+    /** Drive fs.read, full-file view-match, view-search, view-read, offset paging and non-fs limiting. */
     function step(task, results) {
         if (task.rounds === 1) {
             return call('fs.read', { workspace: 'current', path: 'big.ts' })
@@ -29,11 +30,10 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         if (task.rounds === 2) {
             const first = results[0].result
             assert.equal(first.truncated, true)
-            assert.equal(first.total_lines, 350)
-            assert.equal(first.shown_lines, 300)
-            assert(first.revision)
+            assert.equal(first.revision, undefined)
+            assert(first.next < body.length)
+            next = first.next
             fileCallId = first.call_id
-            fileRevision = first.revision
             return call('view-match', {
                 call_id: fileCallId,
                 pattern: 'export function (\\w+)',
@@ -58,21 +58,32 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         if (task.rounds === 5) {
             const page = results[0].result
             assert.equal(page.start_line, 340)
+            assert.equal(page.end_line, 350)
+            assert.equal(page.total_lines, 350)
             assert.equal(page.truncated, false)
             assert.equal(page.next_offset, null)
             assert(page.content.includes('🌱'))
-            return call('fs.read', { workspace: 'current', path: 'big.ts', offset: page.offset })
+            readOffset = page.offset
+            return call('view-read', { call_id: fileCallId, offset: readOffset, max_lines: 1 })
         }
         if (task.rounds === 6) {
-            assert.equal(results[0].result.revision, fileRevision)
-            assert(results[0].result.content.includes('🌱'))
-            return call('view-match', { call_id: fileCallId, pattern: '[unclosed' })
+            const positional = results[0].result
+            assert.equal(positional.offset, readOffset)
+            assert.equal(positional.start_line, null)
+            assert.equal(positional.content, lines[339] + '\n')
+            assert.equal(positional.truncated, true)
+            return call('fs.read', { workspace: 'current', path: 'big.ts', offset: next })
         }
         if (task.rounds === 7) {
+            assert.equal(results[0].result.offset, next)
+            assert.notEqual(results[0].result.call_id, fileCallId)
+            return call('view-match', { call_id: fileCallId, pattern: '[unclosed' })
+        }
+        if (task.rounds === 8) {
             assert.equal(results[0].code, 'INVALID')
             return call('bulk.dump')
         }
-        if (task.rounds === 8) {
+        if (task.rounds === 9) {
             assert.equal(results[0].result.truncated, true)
             listCallId = results[0].result.call_id
             return call('view-search', { call_id: listCallId, query: 'item-499' })
@@ -81,7 +92,7 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         return done
     }
 
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory: temporaryDirectory(t),
         /** Run scripted rounds asserting tool-result limiting and view syscall behavior. */
         executor: async ({ task, results }) => step(task, results),
@@ -105,9 +116,9 @@ test('general tool-result limit and view syscalls support seek, limit, search, r
         ],
     })
 
-    const workspace = runtime.storage.create('work')
-    writeFileSync(runtime.storage.file(workspace, 'big.ts'), body)
-    const tid = runtime.start(workspace, 'inspect big file', ['fs.read.workspace', 'bulk.dump'])
+    const workspace = await runtime.storage.create('work')
+    await writeFile(await runtime.storage.file(workspace, 'big.ts'), body)
+    const tid = await runtime.start(workspace, 'inspect big file', ['fs.read.workspace', 'bulk.dump'])
     const outcome = await runtime.wait(tid)
     assert.equal(outcome.status, 'accepted', outcome.error)
 })
@@ -183,7 +194,7 @@ test('persisted views reload after RAM cache eviction, honor revocation, isolate
         return { ...done, accept: [workerTid] }
     }
 
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory,
         persist: true,
         context: { view: { max_bytes: 256, max_lines: 50, max_store_bytes: 900 } },
@@ -191,13 +202,13 @@ test('persisted views reload after RAM cache eviction, honor revocation, isolate
         executor: async ({ task, results }) => runTurn(runtime, task, results),
     })
     registerProbe(runtime)
-    runtime.storage.create('work')
+    await runtime.storage.create('work')
 
-    const tid = runtime.start('work', 'persist views', ['probe.read'])
+    const tid = await runtime.start('work', 'persist views', ['probe.read'])
     const outcome = await runtime.wait(tid)
     assert.equal(outcome.status, 'accepted', outcome.error)
 
-    const reopened = createRuntime({
+    const reopened = await createRuntime({
         directory,
         persist: true,
         context: { view: { max_bytes: 256, max_lines: 50, max_store_bytes: 900 } },
@@ -212,8 +223,8 @@ test('persisted views reload after RAM cache eviction, honor revocation, isolate
     })
     registerProbe(reopened)
 
-    const client = createApi(reopened, 'work')
-    const resumed = client.dispatch('session.resume', {
+    const client = await createApi(reopened, 'work')
+    const resumed = await client.dispatch('session.resume', {
         tid,
         prompt: 'inspect prior view',
         abilities: ['probe.read'],

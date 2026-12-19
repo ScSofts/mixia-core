@@ -37,12 +37,12 @@ export type { Options } from './options.js'
  * Register trusted packs before starting tasks. The returned control interface
  * manages grants, cancellation, recovery and manual compaction.
  */
-export function createRuntime(input: Options) {
+export async function createRuntime(input: Options) {
     const options = resolveOptions(input)
     const { limits } = options
     const viewPolicy = resolveViewPolicy(options.context)
     const events = createEvents()
-    const storage = createStorage(options.directory, events.publish, viewPolicy)
+    const storage = await createStorage(options.directory, events.publish, viewPolicy)
     const archive = options.persist ? createArchive(options.directory, options.historyDirectory) : undefined
     const catalog = createCatalog()
 
@@ -70,7 +70,7 @@ export function createRuntime(input: Options) {
         compatible,
         services(options.context, manual, removeHistory),
     )
-    const { call, fork } = createWorkspaceCalls(storage, access.call, viewPolicy)
+    const { call, fork, ownsFork } = createWorkspaceCalls(storage, access.call, viewPolicy)
     const engine = createEngine(
         reg,
         limits,
@@ -78,16 +78,19 @@ export function createRuntime(input: Options) {
         createExecutor(options),
         {
             prepare: prepare(access, fork),
+            /** Confirm delegated leaves still belong to the parent just before registration. */
+            authorize: (parent, assignment) =>
+                access.delegate(parent, assignment.preset, assignment.abilities ?? []),
             infer,
-            call: createViewCalls(options, createContextCalls(options, manual, call)),
+            call: createViewCalls(options, storage, ownsFork, createContextCalls(options, manual, call)),
             /** Release every lock owned by a finishing task. */
             release: (s) => storage.locks.release(s.task.tid),
         },
         viewPolicy,
     )
 
-    /** Start a fresh kernel and return its ID. Restored history conveys no grants. */
-    function start(
+    /** Await workspace settings and start a fresh kernel, resolving to its ID. Restored history conveys no grants. */
+    async function start(
         workspace: string,
         prompt: string,
         abilities: string[] = [],
@@ -97,7 +100,7 @@ export function createRuntime(input: Options) {
     ) {
         const prior = restoreTurns(validate(z.union([turnSchema, messageSchema]).array(), history, 'history'))
         const priorViews = validate(viewRecordSchema.array(), views, 'views')
-        const state = engine.spawn(
+        const state = await engine.spawn(
             { preset: 'kernel', prompt, abilities },
             workspace,
             undefined,
@@ -141,4 +144,4 @@ export function createRuntime(input: Options) {
 }
 
 /** Owns a single runtime's host controls. Keep private snapshots within the trusted host. */
-export type Runtime = ReturnType<typeof createRuntime>
+export type Runtime = Awaited<ReturnType<typeof createRuntime>>

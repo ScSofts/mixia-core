@@ -40,12 +40,13 @@ const worker = z.strictObject({
 export function taskMethods(runtime: Runtime, initial: string) {
     const { archive } = runtime
     const active = new Set<string>()
+    let closing = false
 
     /** Create a fresh task tree using explicit inputs or a saved kernel conversation. */
-    function start(params: z.infer<typeof startParams>, resume?: string) {
+    async function start(params: z.infer<typeof startParams>, resume?: string) {
         const saved = resume ? archive?.recover(resume) : undefined
         const workspace = saved?.workspace ?? params.workspace_id ?? initial
-        const tid = runtime.start(
+        const tid = await runtime.start(
             workspace,
             params.prompt,
             params.abilities ?? defaults,
@@ -53,6 +54,10 @@ export function taskMethods(runtime: Runtime, initial: string) {
             saved?.through,
             saved?.views,
         )
+        if (closing) {
+            await runtime.cancel(tid)
+            throw new Error('Client closed')
+        }
         active.add(tid)
         void runtime.wait(tid).then(() => active.delete(tid))
         return { tid, workspace_id: workspace }
@@ -97,6 +102,9 @@ export function taskMethods(runtime: Runtime, initial: string) {
     return {
         methods,
         /** Cancel outstanding client kernels and wait for their cleanup. */
-        close: () => Promise.all([...active].map((tid) => runtime.cancel(tid))),
+        close: () => {
+            closing = true
+            return Promise.all([...active].map((tid) => runtime.cancel(tid)))
+        },
     }
 }

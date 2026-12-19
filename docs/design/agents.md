@@ -11,9 +11,8 @@ Mixia supplies structured results, permission requests and runtime events over l
 JSON-RPC 2.0 stdio streams.
 
 Network-facing Web APIs, persistent process supervision, and `mixia-core` version
-management live in a separate companion project, **`mixia-daemon`**, which connects to
-`mixia-core` as its trusted local JSON-RPC 2.0 client (monitoring liveness via
-`server.heartbeat`) and bridges user applications (web, desktop, IDE, automation).
+management belong to the planned **`mixia-daemon`** companion project. Today a
+trusted local client can use the stdio API directly.
 
 Users interact exclusively with kernel agents. Kernels understand user requirements,
 formulate plans, delegate work, validate deliverables, and maintain project knowledge.
@@ -34,80 +33,41 @@ resource ownership, and workspace isolation independently of the model.
 
 ## 2. System architecture
 
+The current server runs kernels, recursive workers and trusted tools in one
+Node.js process. The target architecture adds a supervisor and execution adapters.
+
 ```text
-                   User Applications (Web / Desktop / IDE)
-                                     │
-                                 (Web API)
-                                     ▼
-               ┌───────────────────────────────────────────┐
-               │        mixia-daemon (separate project)    │
-               │  Version Manager · Process Supervisor     │
-               │  Web API Gateway · Heartbeat Monitor      │
-               └─────────────────────┬─────────────────────┘
-                                     │ (JSON-RPC 2.0 over stdio)
-                                     ▼
-                       ┌─────────────┴─────────────┐
-                       │                           │
-                   Kernel A                    Kernel B
-                       │                           │
-                ┌──────┴──────┐             ┌──────┴──────┐
-                │             │             │             │
-             Worker A1    Worker A2      Worker B1    Worker B2
-                │
-            ┌───┴────┐
-            │        │
-          Worker   Worker
-          A1.1     A1.2
-
-══════════════ Mixia Host Runtime (Control Plane) ══════════════
-
-  Syscalls       Scheduler         Task Registry & Mailboxes
-  Authorization  File Locks        Context / ViewStore
-  Git Worktrees  Mount Controller  Model Router & Event Stream
-
-════════════════════════════════════════════════════════════════
-        │                                  │
-        ▼ (IPC + Linux rslave mounts)      ▼ (IPC + Linux rslave mounts)
-┌───────────────────────────┐      ┌───────────────────────────┐
-│ Docker Container (WS A)   │      │ Docker Container (WS B)   │
-│ Ability Server (node:vm)  │      │ Ability Server (node:vm)  │
-│ /mnt/mixia/workspace (Git)│      │ /mnt/mixia/workspace (Git)│
-│ /mnt/mixia/global (dyn.)  │      │ /mnt/mixia/global (dyn.)  │
-└───────────────────────────┘      └───────────────────────────┘
+Clients
+   |
+mixia-daemon  <---- bidirectional stdio RPC ---->  mixia-core
+   |                                               |-- kernels and workers
+   |-- mixia-sandbox                               |-- scheduler and syscalls
+   |     |-- Bash                                  |-- abilities and write locks
+   |     |-- Python                                |-- trusted built-in packs
+   |     +-- Node.js                               +-- model and history services
+   +-- mixia-host (explicitly privileged)
 ```
 
-| Component | Responsibility |
-|---|---|
-| `mixia-daemon` *(separate project)* | Manages `mixia-core` versions, sustains kernel processes across client disconnects, monitors `server.heartbeat`, and exposes Web APIs for user applications |
-| Kernel agent | User interaction, planning, delegation, and validation |
-| Worker agent | Task execution and recursive delegation |
-| Runtime | Resource management, authorization, and invariant enforcement |
-| Task registry | Task identity, ownership, and state |
-| Scheduler | Task dispatch, concurrency, and cancellation |
-| Syscall dispatcher | Agent orchestration and `view-*` / `context-*` operations |
-| Ability registry | Ability definitions, Zod schemas, and hot-reload metadata |
-| Ability Server (Docker) | Per-workspace container running hot-reloadable `node:vm` ability packs |
-| Authorization engine | Permission resolution, enforcement, and mount-ceiling calculation |
-| Mount controller | Dynamic Linux bind mounts (`rshared` → `rslave`) for container data volumes |
-| Workspace manager | Per-workspace Git repositories, `git worktree` forks, and Git merges |
-| Lock manager | File ownership and concurrent access |
-| Message broker | Asynchronous parent-child communication |
-| Model router | Model selection and inference |
-| Event stream | Observable runtime activity |
+Core owns task identity, authorization, scope reservation and cancellation decisions.
+Typed execution adapters report results and confirm cleanup. The daemon owns
+processes, credentials, mounts, resource limits and lifecycle monitoring. It validates
+privileged requests independently. The [execution design](access.md#76-planned-execution-environments)
+defines which tasks can share resources. Host-native tools require separate grants
+and a trusted broker with argument checks, deadlines and audit records.
 
 ### 2.1 Process model and crash recovery
 
-Kernels and all of their workers execute inside the **same Node.js `mixia-core` process**
-(sharing the in-process scheduler, task registry, mailboxes, and lock manager), while tool
-execution is isolated inside per-workspace Docker Ability Server containers.
+Keep the existing JSON-RPC 2.0 JSON Lines client interface. A planned `mixia-rpc`
+transport will support negotiated bidirectional calls, concurrent requests,
+out-of-order responses, notifications, deadlines, cancellation, message and queue
+limits, and stream backpressure. Reserve stdout for protocol traffic and send
+diagnostics to stderr. Keep `server.heartbeat` independent of pending calls.
 
-**All tasks are designed to be interruptible**: every inference turn, lock wait, permission
-wait, and tool call honors `AbortSignal`, and state transitions checkpoint atomically with
-persisted private journals (`messages`, `instructions`, and `views`). If a `mixia-core`
-process crashes unexpectedly, **`mixia-daemon`** detects the failure (via process exit or
-`server.heartbeat` timeout), restarts `mixia-core`, and resumes work cleanly through
-`session.resume`—carrying forward saved kernel history and views into a fresh task tree
-without stale in-memory locks or unverified half-applied grants.
+The separate daemon will monitor startup, process exit, broken pipes and missed
+heartbeats. Drain before restart or upgrade, with a deadline for forced shutdown.
+Reconcile external executions and mounts before resuming persisted sessions through
+`session.resume`. Rebuild a fresh task tree, reauthorize access and inspect workspace
+state before retrying. Never replay interrupted side effects automatically.
 
 ## 3. Agents
 
@@ -249,6 +209,7 @@ govern access independently of ordinary ability packs.
 | `kill` | Cancel a child task and its descendants |
 | `wait` | Wait for one or more child tasks |
 | `send` | Send a prompt to a parent or child |
+| `batch` | Execute multiple syscalls or tools in order within one tool call |
 
 #### spawn
 
@@ -303,6 +264,25 @@ send({tid: "...", prompt: "Please revise the navigation for mobile devices."});
 Deliver prompts through per-task mailboxes. Parents can address direct children and
 children can address their parent. Messages wake waiting recipients. A revision prompt
 can resume a submitted task. Unrelated task trees cannot communicate through this call.
+
+#### batch
+
+```json
+{
+  "calls": [
+    { "name": "view-read", "args": { "call_id": "<call_id>", "line": 1, "max_lines": 1 } },
+    { "name": "view-read", "args": { "call_id": "<call_id>", "line": 350, "max_lines": 1 } }
+  ]
+}
+```
+
+Execute an ordered array of up to 20 syscalls or tools inside a single tool call—for
+example, reading the start line and the finish line of a file view in one turn. Each
+sub-call runs through normal validation, authorization, locking and view limiting under
+its own runtime-issued `call_id`. By default (`stop_on_error: true`), a failing step
+halts remaining steps and marks them skipped; pass `stop_on_error: false` to run all
+steps independently. Nested `batch` calls and `context-read` are rejected inside a
+batch. The outer batch history record inherits the union of all sub-call grants.
 
 ### 5.2 Completion and acceptance
 

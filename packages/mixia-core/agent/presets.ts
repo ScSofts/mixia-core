@@ -1,7 +1,7 @@
 import { presetSchema, skillSchema, validate } from '../schema.js'
 import type { WorkerPreset, Skill } from '../contracts.js'
 import { check } from '../common.js'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 
 /** Build the two default worker profiles supplied out of the box (common and config-global). */
 export function presets(model: string): WorkerPreset[] {
@@ -71,7 +71,7 @@ export function createWorkerRegistry(model: string, configured: readonly WorkerP
 }
 
 /** Parse a local JSON skill and validate its instructions and declared requirements. */
-export function loadSkill(file: string): Skill {
-    const data = JSON.parse(readFileSync(file, 'utf8'))
+export async function loadSkill(file: string): Promise<Skill> {
+    const data = JSON.parse(await readFile(file, 'utf8'))
     return validate(skillSchema, data, 'skill', 'CONFIG')
 }

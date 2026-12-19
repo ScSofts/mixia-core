@@ -10,13 +10,13 @@ import { loadWorkspaces } from './workspaces.js'
  * Resolve global settings, environment overrides and configured resources before startup.
  * Requires the root settings file. Missing data produces an initialization hint.
  */
-export function loadConfiguration(directory: string, env: NodeJS.ProcessEnv = process.env) {
+export async function loadConfiguration(directory: string, env: NodeJS.ProcessEnv = process.env) {
     const root = resolve(validate(nonempty, directory, 'data directory'))
     const file = join(root, 'config.toml')
-    if (!inspect(root) || !inspect(resolvePath(root, 'config.toml'))) {
+    if (!(await inspect(root)) || !(await inspect(await resolvePath(root, 'config.toml')))) {
         throw runtimeError('CONFIG', 'Missing ' + file + '. Run mixia --init --path $DATA_DIR')
     }
-    const config = decode(globalSchema, text(file), file)
+    const config = decode(globalSchema, await text(file), file)
     const workspace = config.workspace ?? 'default'
     const model = env.MIXIA_MODEL ?? config.model ?? 'gpt-4.1-mini'
     validate(nonempty.trim().min(1), model, 'MIXIA_MODEL')
@@ -30,13 +30,13 @@ export function loadConfiguration(directory: string, env: NodeJS.ProcessEnv = pr
     const paths = {
         root,
         config: file,
-        history: resolvePath(root, 'history'),
-        soul: resolvePath(root, 'SOUL.md'),
-        memory: resolvePath(root, 'memory.md'),
-        workers: resolvePath(root, 'workers'),
-        skills: resolvePath(root, 'skills'),
-        abilities: resolvePath(root, 'abilities'),
-        workspaces: resolvePath(root, 'workspaces'),
+        history: await resolvePath(root, 'history'),
+        soul: await resolvePath(root, 'SOUL.md'),
+        memory: await resolvePath(root, 'memory.md'),
+        workers: await resolvePath(root, 'workers'),
+        skills: await resolvePath(root, 'skills'),
+        abilities: await resolvePath(root, 'abilities'),
+        workspaces: await resolvePath(root, 'workspaces'),
     }
 
     return {
@@ -48,8 +48,8 @@ export function loadConfiguration(directory: string, env: NodeJS.ProcessEnv = pr
         generation,
         context: config.context,
         limits: config.limits ?? {},
-        ...loadAgents(paths, model, config.skills ?? []),
-        ...loadWorkspaces(paths.workspaces, model),
+        ...(await loadAgents(paths, model, config.skills ?? [])),
+        ...(await loadWorkspaces(paths.workspaces, model)),
     }
 }
 
@@ -57,4 +57,4 @@ export function loadConfiguration(directory: string, env: NodeJS.ProcessEnv = pr
  * Provides validated host settings and resolved paths for startup.
  * The workspace model resolver reads overrides when a new kernel starts.
  */
-export type Configuration = ReturnType<typeof loadConfiguration>
+export type Configuration = Awaited<ReturnType<typeof loadConfiguration>>

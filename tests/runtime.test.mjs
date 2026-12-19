@@ -6,7 +6,7 @@ import { temporaryDirectory } from './fixture.mjs'
 
 test('a worker can submit and be accepted with a single inference slot', async (t) => {
     const deliverable = { summary: 'done', artifacts: [], verification: [], remaining_issues: [] }
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory: temporaryDirectory(t),
         limits: { concurrency: 1, perModel: 1, rounds: 5 },
         /** Script a kernel that delegates to a worker, waits, and accepts its result. */
@@ -23,8 +23,8 @@ test('a worker can submit and be accepted with a single inference slot', async (
             return { accept: [results[0].result[0].tid], content: 'reviewed' }
         },
     })
-    const api = createApi(runtime, 'work')
-    const { tid } = api.dispatch('kernel.start', { prompt: 'private request', abilities: [] })
+    const api = await createApi(runtime, 'work')
+    const { tid } = await api.dispatch('kernel.start', { prompt: 'private request', abilities: [] })
     const outcome = await api.dispatch('task.wait', { tid })
     assert.equal(outcome.status, 'accepted')
     const report = api.dispatch('task.report', { kernel_tid: tid })
@@ -35,9 +35,9 @@ test('a worker can submit and be accepted with a single inference slot', async (
     assert.equal(JSON.stringify(report).includes('private'), false)
 })
 
-test('invalid request parameters cannot start a task or grant approval', (t) => {
-    const runtime = createRuntime({ directory: temporaryDirectory(t) })
-    const api = createApi(runtime, 'work')
+test('invalid request parameters cannot start a task or grant approval', async (t) => {
+    const runtime = await createRuntime({ directory: temporaryDirectory(t) })
+    const api = await createApi(runtime, 'work')
     assert.throws(() => api.dispatch('kernel.start', { prompt: 'work', extra: true }), { code: 'INVALID' })
     assert.throws(() => api.dispatch('permission.decide', { request_id: 'id', approve: 'false' }), {
         code: 'INVALID',

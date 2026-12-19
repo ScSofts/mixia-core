@@ -1,4 +1,5 @@
-import * as fs from 'node:fs'
+import type { Stats } from 'node:fs'
+import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { check, string } from '../common.js'
 
@@ -28,8 +29,19 @@ export function relativePath(value: unknown, root = false) {
 }
 
 /** Return metadata for an ordinary directory or single-link regular file and reject special entries. */
-export function inspect(path: string) {
-    const stat = fs.lstatSync(path, { throwIfNoEntry: false })
+export async function inspect(path: string) {
+    try {
+        return validateEntry(await lstat(path))
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            return undefined
+        }
+        throw error
+    }
+}
+
+/** Enforce the same entry types for workspace and private storage. */
+export function validateEntry(stat: Stats | undefined) {
     if (stat) {
         check(
             stat.isDirectory() || (stat.isFile() && stat.nlink === 1),
@@ -41,18 +53,25 @@ export function inspect(path: string) {
 }
 
 /** Validate the next path component and enforce exact casing on existing entries. */
-function descend(current: string, part: string) {
+async function descend(current: string, part: string) {
     const next = join(current, part)
-    if (inspect(next)) {
-        check(fs.readdirSync(current).includes(part), 'Use exact path casing', 'PATH')
+    if (await inspect(next)) {
+        check((await readdir(current)).includes(part), 'Use exact path casing', 'PATH')
     }
     return next
 }
 
 /** Resolve a relative path while checking every existing component for link escapes. */
-export function resolvePath(base: string, path: string) {
-    check(inspect(base)?.isDirectory(), 'Missing workspace')
-    return relativePath(path, true) === '.' ? base : path.split('/').reduce(descend, base)
+export async function resolvePath(base: string, path: string) {
+    check((await inspect(base))?.isDirectory(), 'Missing workspace')
+    if (relativePath(path, true) === '.') {
+        return base
+    }
+    let current = base
+    for (const part of path.split('/')) {
+        current = await descend(current, part)
+    }
+    return current
 }
 
 /** Identify a host configuration path independent of filesystem case rules. */

@@ -16,7 +16,7 @@ test('compaction preserves private originals, bounded recall and session recover
         role: 'user',
         content: 'hidden-' + i + 'x'.repeat(2200),
     }))
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory,
         persist: true,
         limits: { contextChars: 21000 },
@@ -38,16 +38,16 @@ test('compaction preserves private originals, bounded recall and session recover
             return done
         },
     })
-    runtime.storage.create('work')
-    const tid = runtime.start('work', 'current prompt', [], prior)
+    await runtime.storage.create('work')
+    const tid = await runtime.start('work', 'current prompt', [], prior)
     assert.throws(() => runtime.removeHistory(tid), { code: 'BUSY' })
     const result = await runtime.wait(tid)
     assert.equal(result.status, 'accepted', result.error)
-    const api = createApi(runtime, 'work')
+    const api = await createApi(runtime, 'work')
     const counts = api.dispatch('context.compact', { tid, target_tokens: 500 })
     assert(counts.compressed_records >= 8)
     assert(!JSON.stringify(api.dispatch('task.report', { kernel_tid: tid })).includes('hidden-0'))
-    const reopened = createRuntime({
+    const reopened = await createRuntime({
         directory,
         persist: true,
         /** Return a plain assistant reply after resuming the persisted session. */
@@ -57,8 +57,8 @@ test('compaction preserves private originals, bounded recall and session recover
     assert.equal(saved.history[0].id, source)
     assert.equal(saved.history[0].content[0].text, prior[0].content)
     assert(saved.through > 0)
-    const client = createApi(reopened, 'work')
-    const resumed = client.dispatch('session.resume', { tid, prompt: 'continue', abilities: [] })
+    const client = await createApi(reopened, 'work')
+    const resumed = await client.dispatch('session.resume', { tid, prompt: 'continue', abilities: [] })
     assert.equal((await reopened.wait(resumed.tid)).status, 'accepted')
     client.dispatch('history.delete', { kernel_tid: tid })
     assert(!reopened.archive.sessions().some((item) => item.tid === tid))
@@ -78,7 +78,7 @@ test('worker and ability recall stay scoped and honor revoked grants', async (t)
         assert.equal(results[0].result[0].status, 'submitted')
         return { ...done, accept: [results[0].result[0].tid] }
     }
-    const runtime = createRuntime({
+    const runtime = await createRuntime({
         directory: temporaryDirectory(t),
         /** Verify child recall honors scope boundaries and revoked ability grants. */
         executor: async ({ task, messages, results }) => {
@@ -124,7 +124,7 @@ test('worker and ability recall stay scoped and honor revoked grants', async (t)
             },
         ],
     })
-    const id = runtime.start(runtime.storage.create('work'), 'parent', ['probe'])
+    const id = await runtime.start(await runtime.storage.create('work'), 'parent', ['probe'])
     const result = await runtime.wait(id)
     assert.equal(result.status, 'accepted', result.error)
 })

@@ -11,10 +11,11 @@ import {
 import { z } from 'zod'
 import {
     assignmentSchema,
+    batchSchema,
     deliverableSchema,
     jsonParameters,
     nonempty as str,
-    offsetSchema,
+    textReadFields,
     reviewSchema,
     stringsSchema as list,
     textEditFields,
@@ -39,7 +40,7 @@ export function parseCall(name: string, args: Args): Args {
 
 const tid = z.strictObject({ tid: str })
 const grant = tid.extend({ abilities: list })
-const offset = z.strictObject({ offset: offsetSchema.optional() })
+const read = z.strictObject(textReadFields)
 const empty = z.strictObject({})
 const workspace = z.strictObject({ id: workspaceId })
 
@@ -53,6 +54,14 @@ export const protocol = [
     tool('context-read', 'Read historical data by message_id. Continue at next offset.', readContextSchema),
     tool('context-search', 'Search your own historical messages for literal text.', searchContextSchema),
     tool('context-compact', 'Compact older exchanges while retaining originals.', compactOptionsSchema),
+    tool(
+        'batch',
+        'Execute multiple syscalls or tools in order within one tool call. ' +
+            'Example (read the first and last line of a file view): ' +
+            '{"calls":[{"name":"view-read","args":{"call_id":"<call_id>","line":1,"max_lines":1}},' +
+            '{"name":"view-read","args":{"call_id":"<call_id>","line":350,"max_lines":1}}]}.',
+        batchSchema,
+    ),
     tool('view-list', 'List stored tool call outputs available in this task by call_id.', listViewSchema),
     tool(
         'view-read',
@@ -98,8 +107,8 @@ export const protocol = [
     tool('ability-decide', 'Decide a permission request.', z.strictObject({ id: str, approve: z.boolean() })),
     tool(
         'knowledge-read',
-        'Read WORKSPACE.md. Omit offset to inspect via view syscalls, or pass a byte offset for a bounded chunk.',
-        offset,
+        'Read one WORKSPACE.md page. Continue at next when truncated. Set include_revision for the full hash before editing.',
+        read,
     ),
 ]
 
@@ -120,6 +129,10 @@ export const kernelTools = [
             .extend({ source: str.optional(), destination: str.optional() })
             .refine((a) => (a.source === undefined) === (a.destination === undefined)),
     ),
-    tool('fork-knowledge', 'Inspect fork knowledge before merging.', offset.extend({ id: workspaceId })),
+    tool(
+        'fork-knowledge',
+        'Read one fork knowledge page. Set include_revision for the full hash before merging.',
+        read.extend({ id: workspaceId }),
+    ),
     tool('todos', 'Inspect your private task checklist.', empty),
 ]

@@ -18,7 +18,8 @@ export interface Hooks {
         input: Assignment,
         workspace: string,
         parent?: State,
-    ) => { input: Assignment; workspace: string; model: string; history: MessageList }
+    ) => Promise<{ input: Assignment; workspace: string; model: string; history: MessageList }>
+    authorize: (parent: State, input: Assignment) => void
     infer: Infer
     release: (s: State) => void
     call: Call
@@ -39,7 +40,7 @@ export function createEngine(
     const stopChildren = (state: State) => reg.children(state).map(stop)
 
     /** Validate capacity and assignment before registering and queuing work. */
-    function spawn(
+    async function spawn(
         input: Assignment,
         workspace: string,
         p?: State,
@@ -48,7 +49,12 @@ export function createEngine(
         priorViews: readonly ViewRecord[] = [],
     ) {
         reg.capacity(p)
-        const init = hooks.prepare(validate(assignmentSchema, input, 'assignment'), workspace, p)
+        const init = await hooks.prepare(validate(assignmentSchema, input, 'assignment'), workspace, p)
+        if (p) {
+            p.controller.signal.throwIfAborted()
+            reg.capacity(p)
+            hooks.authorize(p, init.input)
+        }
         const child = reg.add(init.input, init.workspace, init.model, prior, init.history, p, priorViews)
         child.history.state.through = through
         start(child)

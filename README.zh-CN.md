@@ -46,7 +46,7 @@
 
 ### 1. 类操作系统的系统调用与层级任务树
 - **Kernel 与 Worker 职责分离**：用户只与 **Kernel** 交互。Kernel 负责理解目标、拆分计划、委派专业 Worker、维护 `WORKSPACE.md` 并向用户呈报越权请求；Worker 仅在被授予的上下文与能力范围内执行任务、可递归创建子任务，但无法直接联系用户或操作无关任务树。
-- **精简稳定的编排原语**：Agent 通过统一系统调用协作——包括 `spawn`、`wait`（`all` / `any`）、`send`、`kill`、`review`、`submit`、`ability-*`、`context-*`、`view-*`、`knowledge-*`，以及仅限 Kernel 调用的 `workspace-*`。
+- **精简稳定的编排原语**：Agent 通过统一系统调用协作——包括 `spawn`、`wait`（`all` / `any`）、`send`、`kill`、`batch`、`review`、`submit`、`ability-*`、`context-*`、`view-*`、`knowledge-*`，以及仅限 Kernel 调用的 `workspace-*`。
 - **结构化交付物与原地修订**：Worker 结束当前轮次时提交结构化交付物（`summary`、`artifacts`、`verification`、`remaining_issues`）。父任务可验收关闭，或通过 `send` 给出具体修改意见，在同一 `tid` 上恢复该 Worker 继续执行。
 - **非阻塞事件驱动调度**：等待子任务、文件锁或权限审批时自动释放推理槽位。最大任务深度、总并发数、单模型并发、活跃任务数、推理轮次、Token 与费用预算均可在宿主侧统一配置并沿任务树生效。
 
@@ -60,8 +60,8 @@
 - **隔离工作区 + 单例 `global` 共享库**：常规工作区隔离项目文件与 `WORKSPACE.md`，同一工作区内可并行运行多个共享文件但对话与任务树完全独立的 Kernel；全局唯一的 `global` 工作区保存可复用模板、素材与参考库，访问受显式全局能力管控。
 - **无需 Git 的 Fork 与三方合并**：Kernel 可对工作区执行 `fork`（复制普通文件与 `WORKSPACE.md`，不带入运行中任务、锁与授权）并在后续通过基于共同祖先的三方比对执行 `merge`，自动合并无冲突更改并将冲突交由 Kernel 审核。
 - **受保护的 `WORKSPACE.md` 写入**：仅 Kernel 可更新 `WORKSPACE.md`，且强制经过运行时互斥锁与 SHA-256 乐观修订校验，推理期间不持有互斥锁。
-- **通用工具结果限制与 `view` 系统调用**：每次工具调用均分配唯一 UUIDv7 `call_id`。任意工具（包括 `fs.read`、`fs.list` 或自定义能力包）的超大输出都会受 `[context.view]` 统一限制（默认 **8,192 UTF-8 字节或 300 行**），完整内容存入任务私有的 `ViewStore`（有界内存缓存 + 启用持久化时落盘为 `.views.jsonl`），Agent 可通过 `view-list`、`view-read`（按行或字节偏移 seek 与限长）、`view-search`（字面量检索）和 `view-match`（按行正则匹配）按需查看，且每次查询均复核权限撤销。`fs.read` 同时保留可选 `offset` 参数以支持轻量分块读取；`fs.write` 使用同一字节/行上限与 SHA-256 修订校验。跨工作区传输（`share.copy`、`share.move`）与 `verify.asset` 在模型上下文之外原生搬运大文件与二进制资源。
-- **显式独占文件写锁**：Agent 与宿主可通过规范路径上的独占写锁协调并发写入（允许并发读取）。取消任务时会等待正在进行的操作安全结束后再释放锁。
+- **全文件视图、分页读取与 `batch` 批量调用**：`[context.view]` 限制（默认 8,192 个 UTF-8 字节或 300 行）仅限制返回给模型的内容量，不截断底层视图范围。`fs.read`、`knowledge-read` 与 `fork-knowledge` 返回有界初始页（仍支持 `offset` 分页），同时将 `call_id` 绑定到当前版本的完整文件。`view-read` 通过定位读取与分块行定位访问任意位置，`view-search` 与 `view-match` 以流式扫描覆盖完整文件；每次访问都会复核权限与文件版本一致性，若文件已变更则返回 `CONFLICT`。完整读取附带 SHA-256 修订值，部分读取复用已有缓存（编辑前可设 `include_revision: true`，`fs.stat` 仅查元数据可设 `include_revision: false`）；`batch` 允许 Agent 在单次工具调用中顺序执行多条系统调用（例如一次读取文件视图的首行与末行）。
+- **强制写锁**：文件修改、跨工作区传输、恢复和合并会自动一次性锁定所有写入路径。冲突时返回 `LOCKED`，允许并发读取。`fs.lock` 可跨操作保留锁，任务取消时会等待执行中的操作结束后再释放。
 
 ### 4. 有界上下文压缩、私有回溯与会话检查点
 - **结构化不可变消息日志**：由 `mixia-history` 驱动，每个 Agent 将结构化内容块（文本、工具调用、按调用 ID 分组的工具结果、引用等）写入私有追加写 JSON Lines 日志，支持按游标双向分页与字面量检索。
@@ -82,47 +82,26 @@
 ## 系统架构
 
 ```text
-                       用户应用（Web / 桌面端 / IDE 插件）
-                                        │
-                                    (Web API)
-                                        ▼
-                  ┌──────────────────────────────────────────────┐
-                  │         mixia-daemon（独立配套项目）          │
-                  │  版本管理 · Kernel 进程托管与保活             │
-                  │  Web API 网关 · server.heartbeat 健康监控     │
-                  └──────────────────────┬───────────────────────┘
-                                         │ (基于 stdio 的 JSON-RPC 2.0)
-                                         ▼
-                         ┌───────────────┴───────────────┐
-                         │                               │
-                     Kernel A                        Kernel B
-                         │                               │
-                ┌────────┴────────┐             ┌────────┴────────┐
-                │                 │             │                 │
-            Worker A1         Worker A2     Worker B1         Worker B2
-                │
-          ┌─────┴─────┐
-          │           │
-     Worker A1.1  Worker A1.2
-
-═════════════════════════════════════ Mixia Runtime ═════════════════════════════════════
-
-   系统调用分发器       ·   事件驱动调度器       ·   任务注册表与信箱
-   能力目录            ·   运行时鉴权引擎       ·   上下文压缩与 ViewStore
-   工作区管理器         ·   独占文件锁管理器     ·   模型路由与事件流
-
-═════════════════════════════════════════════════════════════════════════════════════════
-
-       Workspace A                 Workspace B                Global Workspace
-    (项目文件, WORKSPACE.md)    (项目文件, WORKSPACE.md)      (全局共享素材与模板)
+受信任的本地客户端或规划中的 mixia-daemon
+                    |
+           基于 stdio 的 JSON-RPC 2.0
+                    |
+             mixia-core (Node.js)
+             |-- Kernel 与递归 Worker 任务树
+             |-- 调度器、系统调用、权限与私有历史
+             |-- 受信任的工具与模型适配器
+             +-- 工作区管理与共享写锁
+                 |-- 项目 A（文件与 WORKSPACE.md）
+                 |-- 项目 B（文件与 WORKSPACE.md）
+                 +-- 全局素材与模板
 ```
 
 ### 生态分层：`mixia-core` 与 `mixia-daemon`
 
 Mixia 将无头 Agent 内核与面向网络的服务管理解耦为两个独立项目：
 
-- **`mixia-core`** *（本仓库）* — 无头多 Agent 运行时，仅通过本地 stdio 提供 JSON-RPC 2.0（JSON Lines）接口、不监听任何网络端口。Kernel 及其所有 Worker 协作运行在**同一个 Node.js 进程**内，且**所有任务均可中断**并持久化检查点、历史日志与 `ViewStore`；负责系统调用、权限强制、工作区管理以及（第 9 阶段）Git `worktree` 隔离与单工作区 Docker `node:vm` Ability Server。
-- **`mixia-daemon`** *（独立项目）* — 作为受信任的本地 stdio 守护进程运行在 `mixia-core` 之上，负责管理 `mixia-core` 版本、持续托管 Kernel 进程、**在 Kernel 进程崩溃时自动拉起并通过 `session.resume` 恢复任务**（结合进程退出监听与 `server.heartbeat` 探活），并向上层用户应用（Web 界面、桌面端、IDE 插件与自动化集成）提供 Web API。
+- **`mixia-core`** *（本仓库）* — 无头多 Agent 运行时，仅通过本地 stdio 提供 JSON-RPC 2.0（JSON Lines）接口、不监听任何网络端口。Kernel 及其所有 Worker 协作运行在**同一个 Node.js 进程**内，且**所有任务均可中断**并持久化检查点、历史日志与 `ViewStore`；负责系统调用、权限校验、工作区和写锁管理，并通过受信任的能力包执行工具。
+- **`mixia-daemon`**（规划中的独立项目）将通过标准输入输出管理核心进程、监测心跳、恢复会话、监管隔离执行环境，并向客户端提供 Web API。
 
 ### Monorepo 包结构
 
@@ -224,7 +203,7 @@ import { sharing } from 'mixia-share'
 import { openAI } from 'mixia-openai'
 
 const model = 'gpt-4.1-mini'
-const runtime = createRuntime({
+const runtime = await createRuntime({
     directory: '.mixia/workspaces',
     model,
     models: { [model]: openAI() },
@@ -236,10 +215,10 @@ runtime.catalog.register(verification(runtime.storage))
 runtime.catalog.register(sharing(runtime.storage))
 
 if (!runtime.storage.list().includes('demo')) {
-    runtime.storage.create('demo')
+    await runtime.storage.create('demo')
 }
 
-const tid = runtime.start(
+const tid = await runtime.start(
     'demo',
     'Summarize the project files and record key findings in WORKSPACE.md.',
     ['fs.list.workspace', 'fs.read.workspace'],
@@ -264,7 +243,7 @@ Mixia 致力于提供清晰、可审计的信任边界：
 - **运行时边界而非操作系统沙箱**：路径检查会拦截目录穿越、绝对路径、非法文件名以及符号链接/联接点逃逸，锁、互斥与能力校验保护经由 Mixia 执行的全部操作；但外部宿主进程仍可直接访问磁盘，因此请妥善保管 `$DATA_DIR` 且勿加载不受信任的能力包。
 - **本地私有持久化**：历史日志（`history/`）和会话检查点（`workspaces/.runtime/`）以受限权限（`0o700`/`0o600`）明文存储。恢复会话仅将 Kernel 历史带入新任务树，不会重放未完成调用或自动恢复旧权限。
 - **纯本地无头运行**：CLI 不开启任何网络监听端口，且默认禁用 Shell 与脚本执行能力包。
-- **运行特性说明**：取消与超时依赖协作式工具实现；在途模型请求可能在用量回传前略微超出 Token/费用预算；本地工作区快照、合并与文件操作为同步执行。
+- **运行特性说明**：取消与超时依赖协作式工具实现；在途模型请求可能在用量回传前略微超出 Token/费用预算；私有日志与检查点仍采用同步持久化。创建运行时、启动 Kernel、加载配置和执行工作区 I/O 时请使用 `await`。独立文件操作可并发进行，分支快照和合并会独占相关工作区直至清理结束。
 
 ---
 
@@ -273,8 +252,8 @@ Mixia 致力于提供清晰、可审计的信任边界：
 - **第 1–5 阶段（核心运行时、系统调用、能力体系、工作区、文件系统与共享传输）**：已完成并通过自动化单元测试。
 - **第 6–7 阶段（模型适配器与无头 JSON-RPC 2.0 服务端）**：已完成 7 个包与 25 个 JSON-RPC 2.0 方法，并通过脚本化模型响应与单元测试验证。
 - **第 8 阶段（持久化、上下文压缩与回溯）**：已实现会话检查点、恢复/删除、确定性压缩、持久化工具结果视图（`view-*`）与受权限校验的私有回溯。
-- **第 9 阶段（设计已完成 — Git Worktree、Docker 工作区容器与 `node:vm` 热重载）**：将常规工作区升级为独立 Git 仓库并基于 `git worktree` 实现 `fork`；在每个工作区独立的标准 Docker 容器内通过 Node.js `node:vm` 热重载运行 Ability Server；并在权限变更时基于 Linux 挂载传播（宿主机 `rshared` → 容器 `rslave`）动态重定义容器的数据卷边界（详见 [docs/design/access.md](docs/design/access.md#76-container-runtime-and-dynamic-mount-boundaries)）。
-- **后续里程碑**：基于真实模型提供商完成多 Worker 网站 MVP 实测、推进第 9 阶段 Git/Docker/`node:vm` 落地、长会话压缩基准评估以及面向客户端的机器可读 Schema 发布。
+- **第 9 阶段**已实现[文件系统写锁](docs/design/access.md#10-file-locking)。执行适配器、双向 RPC、独立守护进程、按授权范围隔离的 Bash、Python 和 Node.js 环境、Git 工作树与特权宿主工具仍在规划中。
+- **后续里程碑**包括真实模型多 Worker 网站 MVP 验证、长会话压缩评估和机器可读的客户端 Schema。
 
 详细阶段状态与验证记录请参阅 [docs/plan.md](docs/plan.md#15-implementation-roadmap)。
 

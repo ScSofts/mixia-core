@@ -27,7 +27,7 @@ export interface Options {
     models?: Record<string, Model>
     provider?: Model
     kernel?: { instructions?: string; memory?: string; skills?: readonly string[] }
-    workspaceModel?: (workspace: string) => string
+    workspaceModel?: (workspace: string) => string | Promise<string>
     workers?: WorkerPreset[]
     skills?: Skill[]
     limits?: Partial<Limits>
@@ -56,7 +56,7 @@ const runtimeOptions = z.object({
             skills: stringsSchema.optional(),
         })
         .optional(),
-    workspaceModel: callable<(workspace: string) => string>().optional(),
+    workspaceModel: callable<(workspace: string) => string | Promise<string>>().optional(),
     workers: presetSchema.array().optional(),
     skills: skillSchema.array().optional(),
     limits: hostLimits.partial().optional(),

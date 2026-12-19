@@ -9,29 +9,32 @@ import { createDirectory } from './directory.js'
 import { createFiles } from './files.js'
 import { createForks } from './forks.js'
 
-/** Compose registration, document editing, locks, fork management and file recovery. */
-export function createStorage(
+/**
+ * Initialize workspace storage and load the shared lineage before use.
+ * Await every I/O operation, including checked paths. The in-memory workspace
+ * list and lock inspection remain synchronous. Only one runtime may own a home.
+ */
+export async function createStorage(
     directory: string,
     publish: Publish = () => undefined,
     viewPolicy: ViewPolicy = viewDefaults,
 ) {
-    const registry = createDirectory(directory)
+    const registry = await createDirectory(directory)
     const { root, file, create, adopt, list } = registry
     const locks = createLocks(publish)
     const files = createFiles(registry, locks)
     const forks = createForks(registry, locks, publish)
-    // This synchronous critical section never spans an await or an inference.
-    const writing = new Set<string>()
+    // Workspace registration and fork ancestry share a single lineage file.
+    let pending = Promise.resolve()
 
-    /** Reject reentrant document and merge updates to the same workspace. */
-    function exclusive<T>(id: string, run: () => T) {
-        check(!writing.has(id), 'Workspace busy', 'LOCKED')
-        writing.add(id)
-        try {
-            return run()
-        } finally {
-            writing.delete(id)
-        }
+    /** Serialize registry changes without holding up operations in independent workspaces. */
+    function register<T>(run: () => Promise<T>) {
+        const result = pending.then(run)
+        pending = result.then(
+            () => undefined,
+            () => undefined,
+        )
+        return result
     }
 
     /** Edit shared knowledge against an expected revision and return the new revision. */
@@ -40,31 +43,39 @@ export function createStorage(
         expected: string,
         content: string,
         range?: { mode?: unknown; start?: unknown; end?: unknown },
+        owner = 'user',
+        signal?: AbortSignal,
     ) {
-        return exclusive(id, () => {
+        return locks.withWrites(owner, [{ workspace_id: id, path: knowledge }], async () => {
             check(id !== 'global', 'No global document')
-            const path = file(id, knowledge)
-            return edit(path, { ...range, revision: expected, content }, viewPolicy).revision
+            const path = await file(id, knowledge)
+            return (await edit(path, { ...range, revision: expected, content }, viewPolicy, signal)).revision
         })
     }
 
     return {
         root,
         file,
-        create,
-        adopt,
+        /** Finish creating and recording a workspace before reporting its ID. */
+        create: (id: string, signal?: AbortSignal) =>
+            register(() => {
+                signal?.throwIfAborted()
+                return create(id)
+            }),
+        /** Persist registration of an existing workspace in lineage order. */
+        adopt: (id: string) => register(() => adopt(id)),
         list,
         locks,
         ...files,
-        fork: forks.fork,
-        /** Serialize destination changes while applying a reviewed workspace merge. */
-        merge: (source: string, id: string, owner: string, review?: Parameters<typeof forks.merge>[3]) =>
-            exclusive(id, () => forks.merge(source, id, owner, review)),
+        /** Serialize updates to the lineage shared with workspace registration. */
+        fork: (source: string, id: string, signal?: AbortSignal) =>
+            register(() => forks.fork(source, id, signal)),
+        merge: forks.merge,
         /** Load shared knowledge and its revision for an optimistic update. */
-        document: (id: string) => documentAt(file(id, knowledge)),
+        document: (id: string) => files.read(id, knowledge, documentAt),
         update,
     }
 }
 
 /** Provides host storage operations. Callers must enforce task authority before using them. */
-export type Storage = ReturnType<typeof createStorage>
+export type Storage = Awaited<ReturnType<typeof createStorage>>

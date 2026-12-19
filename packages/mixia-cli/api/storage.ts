@@ -17,8 +17,8 @@ export function storageMethods(storage: Storage, initial: string) {
     return {
         'lock.list': method(scope, lock.array(), (p) => storage.locks.list(p.workspace_id)),
         'workspace.list': method(empty, workspaceId.array(), () => storage.list()),
-        'workspace.create': method(workspace, workspace, (p) => ({
-            workspace_id: storage.create(p.workspace_id),
+        'workspace.create': method(workspace, workspace, async (p) => ({
+            workspace_id: await storage.create(p.workspace_id),
         })),
         'workspace.knowledge': method(
             scope,
@@ -28,7 +28,7 @@ export function storageMethods(storage: Storage, initial: string) {
         'workspace.fork': method(
             workspace.partial().extend({ destination: workspaceId }),
             workspace,
-            (p) => ({ workspace_id: storage.fork(p.workspace_id ?? initial, p.destination) }),
+            async (p) => ({ workspace_id: await storage.fork(p.workspace_id ?? initial, p.destination) }),
         ),
         'workspace.merge': method(
             workspace.partial().extend({
@@ -47,7 +47,7 @@ export function storageMethods(storage: Storage, initial: string) {
         'global.recycle': method(
             z.strictObject({ path: nonempty }),
             z.strictObject({ key: nonempty }),
-            (p) => ({ key: storage.recycle('global', p.path, 'user') }),
+            async (p) => ({ key: await storage.recycle('global', p.path, 'user') }),
         ),
         'file.restore': method(scope.extend({ key: nonempty, path: nonempty }), ack, (p) =>
             storage.restore(p.workspace_id ?? initial, p.key, p.path, 'user'),

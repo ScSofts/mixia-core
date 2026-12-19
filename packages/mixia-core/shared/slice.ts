@@ -2,6 +2,9 @@ import { check } from './errors.js'
 
 const decoder = new TextDecoder('utf8', { fatal: true, ignoreBOM: true })
 
+/** Attach verified file source metadata to a bounded page without polluting its JSON payload. */
+export const fileView = Symbol('fileView')
+
 /** Detect a UTF-8 continuation byte so slicing never splits a multi-byte character. */
 export function isContinuation(byte?: number) {
     return byte !== undefined && (byte & 192) === 128
@@ -38,7 +41,13 @@ function findLineEnd(data: Buffer, end: number, maxLines: number) {
  * Slice a UTF-8 buffer from a validated byte offset within byte and line limits.
  * Preserves multi-byte character boundaries and reports the exact continuation offset.
  */
-export function sliceBuffer(data: Buffer, start: number, maxBytes: number, maxLines: number) {
+export function sliceBuffer(
+    data: Buffer,
+    start: number,
+    maxBytes: number,
+    maxLines: number,
+    moreBytes = false,
+) {
     check(start >= 0 && start <= data.length, 'Invalid byte offset')
     check(start === data.length || !isContinuation(data[start]), 'Offset inside a UTF-8 sequence')
     const tail = data.subarray(start)
@@ -46,14 +55,25 @@ export function sliceBuffer(data: Buffer, start: number, maxBytes: number, maxLi
     while (end > 0 && isContinuation(tail[end])) {
         end--
     }
+    if (end > 1 && tail[end - 1] === 13 && tail[end] === 10) {
+        end--
+    }
     end = findLineEnd(tail, end, maxLines)
-    const content = decodeUtf8(tail.subarray(0, end))
+    // An exact-size positional read may end inside a code point. Streaming decode
+    // leaves the incomplete suffix for the next page without reading past the cap.
+    const partial = moreBytes && end === tail.length
+    const content = partial
+        ? new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(tail, { stream: true })
+        : decodeUtf8(tail.subarray(0, end))
+    if (partial) {
+        end = Buffer.byteLength(content)
+    }
     return {
         content,
         offset: start,
         nextOffset: start + end,
         lines: countLines(content),
-        truncated: start + end < data.length,
+        truncated: moreBytes || start + end < data.length,
     }
 }
 

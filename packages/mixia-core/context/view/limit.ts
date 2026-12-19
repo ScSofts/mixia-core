@@ -1,5 +1,5 @@
-import type { ViewPolicy } from '../../schema/context.js'
-import { countLines, sliceBuffer } from '../../shared/slice.js'
+import type { ViewFileSource, ViewPolicy } from '../../schema/context.js'
+import { countLines, fileView, sliceBuffer } from '../../shared/slice.js'
 import type { ViewStore } from './store.js'
 
 /** Check whether a value is a non-null plain object rather than an array or primitive. */
@@ -35,9 +35,53 @@ function extractPayload(raw: unknown) {
     }
 }
 
+/** Extract attached file-backed view metadata from a bounded file page if present. */
+function extractFileSource(raw: unknown): ViewFileSource | undefined {
+    if (!isRecord(raw) || !(fileView in raw)) {
+        return undefined
+    }
+    return raw[fileView] as ViewFileSource
+}
+
+/** Store a lightweight file-backed view reference and return the bounded initial page. */
+function limitFilePage(
+    store: ViewStore,
+    callId: string,
+    tool: string,
+    grants: readonly string[],
+    source: ViewFileSource,
+    text: string,
+    meta: Record<string, string | number | boolean>,
+) {
+    const truncated = meta.truncated === true
+    const fullInPage = meta.offset === 0 && !truncated
+    const stored = store.put({
+        call_id: callId,
+        tool,
+        grants: [...grants],
+        text: '',
+        bytes: source.size,
+        lines: fullInPage ? countLines(text) : null,
+        meta,
+        truncated,
+        created_at: Date.now(),
+        source,
+    })
+    return {
+        ...meta,
+        call_id: callId,
+        stored,
+        content: text,
+        ...(truncated
+            ? { hint: 'Use view-read, view-search, or view-match with call_id to inspect the full file.' }
+            : {}),
+    }
+}
+
 /**
  * Store a tool result under its unique call_id and cap what enters model context.
- * Results within max_bytes and max_lines pass through unmodified; oversized outputs
+ * File pages bind their call_id to the entire versioned file while returning only the initial page.
+ * Other outputs within max_bytes and max_lines pass through unmodified; oversized outputs
  * return a bounded UTF-8 preview with call_id and preserved scalar metadata.
  */
 export function limitToolResult(
@@ -49,12 +93,15 @@ export function limitToolResult(
     policy: ViewPolicy,
 ) {
     const { text, meta } = extractPayload(raw)
+    const source = extractFileSource(raw)
+    if (source) {
+        return limitFilePage(store, callId, tool, grants, source, text, meta)
+    }
     const buffer = Buffer.from(text, 'utf8')
     const bytes = buffer.length
     const lines = countLines(text)
-    const serializedBytes = Buffer.byteLength(JSON.stringify(raw) ?? 'null')
-    const truncated =
-        bytes > policy.max_bytes || lines > policy.max_lines || serializedBytes > policy.max_bytes
+    const oversized = bytes > policy.max_bytes || lines > policy.max_lines
+    const truncated = oversized || Buffer.byteLength(JSON.stringify(raw) ?? 'null') > policy.max_bytes
     const stored = store.put({
         call_id: callId,
         tool,

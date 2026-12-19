@@ -1,5 +1,5 @@
 import { contains } from '../../ability/catalog.js'
-import type { ViewRecord } from '../../schema/context.js'
+import type { ViewFileSource, ViewRecord } from '../../schema/context.js'
 import { indexLines } from '../../shared/slice.js'
 import type { ViewJournal, ViewSpan } from './journal.js'
 
@@ -9,10 +9,11 @@ interface IndexedView {
     tool: string
     grants: readonly string[]
     bytes: number
-    lines: number
+    lines: number | null
     meta: Record<string, string | number | boolean>
     truncated: boolean
     created_at: number
+    source?: ViewFileSource
     span?: ViewSpan
 }
 
@@ -24,30 +25,48 @@ interface CachedPayload {
 }
 
 /**
- * Resolved tool-result entry authorized for the calling task.
+ * Resolved text-backed tool-result entry authorized for the calling task.
  * Provides direct access to the full UTF-8 text, raw buffer and lazy line offset index.
  */
-export interface ViewEntry extends IndexedView {
+export interface TextViewEntry extends IndexedView {
+    kind: 'text'
+    lines: number
     text: string
     buffer: Buffer
     /** Return the cached or lazily computed UTF-8 byte start offsets for each 1-based line. */
     offsets(): readonly number[]
 }
 
+/**
+ * Resolved file-backed view entry authorized for the calling task.
+ * Retains only metadata and file version identity so queries stream directly from disk.
+ */
+export interface FileViewEntry extends IndexedView {
+    kind: 'file'
+    source: ViewFileSource
+    /** Record the exact total line count once observed from a full scan or EOF read. */
+    setLines(count: number): void
+}
+
+/** Resolved view entry authorized for the calling task, backed either by text or a versioned file. */
+export type ViewEntry = TextViewEntry | FileViewEntry
+
 /** Public summary returned by view-list without exposing raw tool payload text. */
 export interface ViewSummary {
     call_id: string
     tool: string
     bytes: number
-    lines: number
+    lines: number | null
     truncated: boolean
     created_at: number
 }
 
 /** Build a lazy offset accessor bound to one cached payload object. */
-function entryFrom(meta: IndexedView, payload: CachedPayload): ViewEntry {
+function textEntryFrom(meta: IndexedView, payload: CachedPayload): TextViewEntry {
     return {
         ...meta,
+        kind: 'text',
+        lines: meta.lines ?? 0,
         text: payload.text,
         buffer: payload.buffer,
         /** Compute and memoize line byte offsets on the first seek or search call. */
@@ -56,6 +75,21 @@ function entryFrom(meta: IndexedView, payload: CachedPayload): ViewEntry {
             return payload.lineOffsets
         },
     }
+}
+
+/** Build a file-backed view entry whose line count can be memoized after a full scan. */
+function fileEntryFrom(meta: IndexedView, source: ViewFileSource): FileViewEntry {
+    const entry: FileViewEntry = {
+        ...meta,
+        kind: 'file',
+        source,
+        /** Memoize the exact line count on both the index record and this entry once observed. */
+        setLines(count: number) {
+            meta.lines = count
+            entry.lines = count
+        },
+    }
+    return entry
 }
 
 /**
@@ -114,7 +148,12 @@ export function createViewStore(maxStoreBytes: number, journal?: ViewJournal) {
             meta: { ...record.meta },
             truncated: record.truncated,
             created_at: record.created_at,
+            source: record.source ? { ...record.source } : undefined,
             span,
+        }
+        if (meta.source) {
+            index.set(record.call_id, meta)
+            return true
         }
         if (!journal && record.bytes > maxStoreBytes) {
             return false
@@ -135,17 +174,20 @@ export function createViewStore(maxStoreBytes: number, journal?: ViewJournal) {
         if (!meta || !contains(abilities, meta.grants)) {
             return undefined
         }
+        if (meta.source) {
+            return fileEntryFrom(meta, meta.source)
+        }
         const cached = cache.get(callId)
         if (cached) {
             cache.delete(callId)
             cache.set(callId, cached)
-            return entryFrom(meta, cached)
+            return textEntryFrom(meta, cached)
         }
         if (!journal || !meta.span) {
             return undefined
         }
         const reloaded = journal.read(meta.span)
-        return entryFrom(meta, remember(callId, reloaded.text))
+        return textEntryFrom(meta, remember(callId, reloaded.text))
     }
 
     /** List stored call summaries visible under the caller's current grants, newest first. */

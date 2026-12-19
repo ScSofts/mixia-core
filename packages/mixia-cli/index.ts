@@ -13,14 +13,14 @@ async function main() {
     }
     const directory = values.path ?? validate(nonempty, process.env.MIXIA_HOME ?? '.mixia', 'MIXIA_HOME')
     if (values.init) {
-        const root = initializeData(directory)
+        const root = await initializeData(directory)
         console.error('Initialized Mixia data directory ' + root)
         return
     }
 
     // Read and validate before acquiring a lease or creating any storage.
-    const config = loadConfiguration(directory)
-    const release = acquireHome(config.paths.root)
+    const config = await loadConfiguration(directory)
+    const release = await acquireHome(config.paths.root)
     const shutdown = new AbortController()
 
     /** Forward a process termination signal to the server cancellation controller. */
@@ -28,7 +28,7 @@ async function main() {
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
     try {
-        const runtime = createServer(config)
+        const runtime = await createServer(config)
         await cli(
             runtime,
             values.workspace ?? config.workspace,
@@ -39,7 +39,7 @@ async function main() {
     } finally {
         process.off('SIGINT', stop)
         process.off('SIGTERM', stop)
-        release()
+        await release()
     }
 }
 

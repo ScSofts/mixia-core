@@ -19,15 +19,16 @@ export function sharing(storage: Storage): AbilityPack {
             /** Resolve the exact leaves from the supplied source and destination scopes. */
             requires: (a) => needs(direction(a)),
             /** Transfer binary content using storage paths bound to the current task. */
-            execute(a, { task }) {
+            execute(a, { task, signal }) {
                 const inbound = direction(a) === 'global.workspace'
-                storage.transfer(
+                return storage.transfer(
                     inbound ? 'global' : task.workspace_id,
                     string(object(a.source).path),
                     inbound ? task.workspace_id : 'global',
                     string(object(a.destination).path),
                     task.tid,
                     op === 'move',
+                    signal,
                 )
             },
         }

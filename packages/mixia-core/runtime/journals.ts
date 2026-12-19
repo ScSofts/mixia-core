@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { createStream, jsonLines } from 'mixia-history'
 import { createViewJournal } from '../context/view/journal.js'
 import { messageSchema } from '../schema/message/index.js'
-import { resolvePath, inspect } from '../workspace/paths.js'
+import { resolvePath, inspect } from './private-files.js'
 import { check, uuid } from '../common.js'
 import { validate } from '../schema/values.js'
 

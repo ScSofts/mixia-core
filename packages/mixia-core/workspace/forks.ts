@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import * as fs from 'node:fs'
+import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 import { check, uuid } from '../common.js'
 import { nonempty, validate } from '../schema.js'
@@ -21,50 +21,61 @@ export function createForks(
     publish: Publish,
 ) {
     /** Snapshot the origin and record a shared baseline for both branches. */
-    function fork(source: string, id: string) {
+    async function fork(source: string, id: string, signal?: AbortSignal) {
         check(source !== 'global' && id !== 'global', 'Global cannot be forked')
-        const dest = location(id)
-        check(!inspect(dest), 'Workspace already exists')
+        const dest = await location(id)
+        check(!(await inspect(dest)), 'Workspace already exists')
         const snapshot = uuid()
-        const origin = root(source)
-        const tree = walk(origin)
-        copyTree(origin, dest)
-        atomic(join(internal, snapshot), JSON.stringify([...tree]))
+        const origin = await root(source)
+        const tree = await walk(origin)
+        signal?.throwIfAborted()
+        await copyTree(origin, dest)
+        await atomic(join(internal, snapshot), JSON.stringify([...tree]))
         const history = [...ancestors.get(source)!, snapshot]
         ancestors.set(source, history)
         ancestors.set(id, history)
-        save()
+        await save()
         publish({ type: 'workspace_forked', workspace_id: id, target: source })
         return id
     }
 
     /** Compare against the latest shared baseline, check locks and apply only a conflict-free plan. */
-    function merge(source: string, id: string, owner: string, review?: Review) {
-        const common = ancestors.get(source)?.findLast((key) => ancestors.get(id)?.includes(key) === true)
-        check(common && source !== id, 'Related workspaces required')
-        // Record only the source tree. Destination-only changes must stay independent.
-        const cursor = resolvePath(internal, 'merge.' + source + '.' + id)
-        const baseline = fs.existsSync(cursor) ? cursor : resolvePath(internal, common)
-        const snapshot = new Map(
-            validate(treeSchema, JSON.parse(fs.readFileSync(baseline, 'utf8')), 'workspace baseline'),
-        )
-        const origin = root(source),
-            destination = root(id)
-        const from = walk(origin),
-            to = walk(destination)
-        const report = planMerge(from, to, snapshot, review)
-        report.changes.forEach((path) => locks.writable(id, path, owner))
-        applyMerge(origin, destination, from, to, report.changes)
-        if (!report.conflicts.length) {
-            atomic(cursor, JSON.stringify([...from]))
-        }
-        publish({
-            type: report.conflicts.length ? 'workspace_conflict' : 'workspace_merged',
-            workspace_id: id,
-            target: source,
+    async function merge(source: string, id: string, owner: string, review?: Review, signal?: AbortSignal) {
+        return locks.snapshot([source, id], async (reserve) => {
+            const common = ancestors.get(source)?.findLast((key) => ancestors.get(id)?.includes(key) === true)
+            check(common && source !== id, 'Related workspaces required')
+            // Record only the source tree. Destination-only changes must stay independent.
+            const cursor = await resolvePath(internal, 'merge.' + source + '.' + id)
+            const baseline = (await inspect(cursor)) ? cursor : await resolvePath(internal, common)
+            const snapshot = new Map(
+                validate(treeSchema, JSON.parse(await fs.readFile(baseline, 'utf8')), 'workspace baseline'),
+            )
+            const origin = await root(source),
+                destination = await root(id)
+            const from = await walk(origin),
+                to = await walk(destination)
+            const report = planMerge(from, to, snapshot, review)
+            const scopes = report.changes.map((path) => ({ workspace_id: id, path }))
+            signal?.throwIfAborted()
+            await reserve(owner, scopes, () =>
+                applyMerge(origin, destination, from, to, report.changes, signal),
+            )
+            if (!report.conflicts.length) {
+                await atomic(cursor, JSON.stringify([...from]))
+            }
+            publish({
+                type: report.conflicts.length ? 'workspace_conflict' : 'workspace_merged',
+                workspace_id: id,
+                target: source,
+            })
+            return report
         })
-        return report
     }
 
-    return { fork, merge }
+    return {
+        /** Exclude mutations while copying a baseline and its working tree. */
+        fork: (source: string, id: string, signal?: AbortSignal) =>
+            locks.snapshot([source, id], () => fork(source, id, signal)),
+        merge,
+    }
 }
