@@ -166,10 +166,10 @@ must preserve these conflict, review and locking rules.
 
 ### 7.6 Planned execution environments
 
-The daemon will start environments on demand, keyed by workspace, environment type
-and isolation domain. Only tasks with compatible effective abilities, network policy
-and identical writable scopes may share an environment. Recreate it when the policy
-changes. Linux mount propagation is a later optimization.
+The daemon will start one environment per occupied worker slot. Consecutive
+commands in the same assignment may reuse it while the workspace, toolchain,
+grants, network policy and writable scopes are unchanged. Recreate it for
+another assignment or policy. Linux mount propagation is a later optimization.
 
 - Expose only authorized working files, read-only by default. Keep configuration,
   journals, credentials, repository metadata and runtime state outside the mount.

@@ -4,6 +4,9 @@ import { empty, method } from './method.js'
 
 const terminalStatuses = new Set<TaskStatus>(['accepted', 'cancelled', 'failed'])
 
+const size = z.int().positive()
+const pool = z.strictObject({ maximum: size, allocated: z.int().nonnegative(), busy: z.int().nonnegative() })
+
 const heartbeatResult = z.strictObject({
     status: z.literal('ok'),
     time: offsetSchema,
@@ -30,5 +33,10 @@ export function serverMethods(runtime: Runtime, startedAt = Date.now()) {
 
     return {
         'server.heartbeat': method(empty, heartbeatResult, heartbeat),
+        'worker.pool': method(empty, pool, runtime.workerPool.status),
+        'worker.resize': method(z.strictObject({ maximum: size }), pool, ({ maximum }) => {
+            runtime.workerPool.resize(maximum)
+            return runtime.workerPool.status()
+        }),
     }
 }

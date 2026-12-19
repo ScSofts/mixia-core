@@ -33,8 +33,9 @@ resource ownership, and workspace isolation independently of the model.
 
 ## 2. System architecture
 
-The current server runs kernels, recursive workers and trusted tools in one
-Node.js process. The target architecture adds a supervisor and execution adapters.
+The local coordinator runs trusted tools and supervises separate Node.js kernel
+and worker processes. See [worker scheduling](worker-and-container-sharing.md).
+The target architecture adds a daemon above the coordinator and execution adapters.
 
 ```text
 Clients

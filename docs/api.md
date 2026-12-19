@@ -137,6 +137,8 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 |---|---|---|
 | `server.heartbeat` | — | Operational health snapshot: `status` (`"ok"`), `time`, `uptime_ms`, `active_tasks` and `pending_permissions` |
 | `worker.list` | — | Effective worker presets with `id`, `name`, `description`, `model`, `skills` and `supported_abilities` |
+| `worker.pool` | — | Shared pool snapshot with `maximum`, `allocated` and `busy` counts |
+| `worker.resize` | `maximum` (positive integer) | Set the runtime worker maximum and return the updated pool snapshot |
 | `kernel.start` | `prompt`, [`workspace_id`], [`abilities`] | New `tid` and `workspace_id` |
 | `task.list` | [`kernel_tid`] | Tasks known to this process, optionally filtered by kernel |
 | `task.report` | `kernel_tid` | Current or checkpointed task tree, deliverables and totals |
@@ -172,6 +174,12 @@ before retrying. See [file locking](design/access.md#10-file-locking).
 `server.heartbeat` returns lightweight operational metadata only and never blocks on
 pending `task.wait` calls, allowing clients to monitor connection liveness, server
 uptime, active task count and pending user approvals at any time.
+
+The pool excludes kernel processes. Allocated slots include idle and draining
+assignments. Busy slots are making agent decisions. Shrinking allows current
+turns to finish, so allocated can temporarily exceed maximum. The change lasts
+until restart. Agent process failure codes include `AGENT_EXIT`, `AGENT_PROTOCOL`,
+`AGENT_FAILED` and `TIMEOUT`. The runtime does not replay interrupted turns.
 
 The worker list includes built-in and configured presets once each. Agents can use
 either the worker name or ID in `spawn.preset`. Task reports keep the stable ID in

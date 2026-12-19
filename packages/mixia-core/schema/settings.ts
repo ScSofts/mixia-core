@@ -27,6 +27,9 @@ const timeout = count.max(2_147_483_647)
 export const limitsSchema = z.strictObject({
     depth: count,
     concurrency: count,
+    workers: count,
+    workerIdleMs: timeout,
+    agentMs: timeout,
     perModel: count,
     active: count,
     rounds: count,

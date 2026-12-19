@@ -69,7 +69,7 @@ Most multi-agent frameworks treat orchestration, permissions, and context sharin
 - **Plaintext session checkpoints & clean deletion**: Clients can list saved sessions (`session.list`), resume a kernel in its workspace with prior kernel history (`session.resume`—without replaying in-flight calls or restoring old privileges), or permanently delete inactive session histories (`history.delete`).
 
 ### 5. Headless JSON-RPC 2.0 Local API
-- **Standard JSON-RPC 2.0 over JSON Lines**: One UTF-8 JSON message per line on stdin/stdout with strict Zod validation, 25 methods, standard JSON-RPC 2.0 error codes (`-32700`..`-32603`) plus Mixia server codes (`-32000`..`-32010`), silent notifications, and batch arrays.
+- **Standard JSON-RPC 2.0 over JSON Lines**: One UTF-8 JSON message per line on stdin/stdout with strict Zod validation, 27 methods, standard JSON-RPC 2.0 error codes (`-32700`..`-32603`) plus Mixia server codes (`-32000`..`-32010`), silent notifications, and batch arrays.
 - **Real-time observability & liveness**: Unsolicited operational events stream as `runtime.event` JSON-RPC 2.0 notifications (`task_*`, `ability_*`, `tool_*`, `lock_*`, `workspace_*`). Pending `task.wait` calls never block concurrent `server.heartbeat`, `permission.decide`, `task.cancel`, or inspection requests.
 - **Client owns presentation**: Mixia opens no network sockets and writes zero banners or prompts to stdout, making it straightforward to wrap in a terminal UI, desktop app, IDE extension, or automation harness.
 
@@ -87,9 +87,9 @@ Trusted local client or planned mixia-daemon
            JSON-RPC 2.0 over stdio
                     |
              mixia-core (Node.js)
-             |-- Kernels and recursive worker trees
+             |-- Dedicated kernel processes and a shared worker process pool
              |-- Scheduler, syscalls, abilities and private history
-             |-- Trusted tools and model adapters
+             |-- Trusted tools and private agent IPC
              +-- Workspace manager and shared write locks
                  |-- Project A (files and WORKSPACE.md)
                  |-- Project B (files and WORKSPACE.md)
@@ -100,7 +100,7 @@ Trusted local client or planned mixia-daemon
 
 Mixia separates the headless agent kernel from network-facing process management:
 
-- **`mixia-core`** *(this repository)* — Headless multi-agent runtime exposing a local JSON-RPC 2.0 (JSON Lines over stdio) interface with zero network listeners. Kernels and all of their workers run cooperatively inside the **same Node.js process**, and every task is **interruptible** with persisted checkpoints, histories, and `ViewStore` journals. Core manages syscalls, authorization, workspaces and write locks, and runs trusted ability packs.
+- **`mixia-core`** coordinates the local JSON-RPC 2.0 CLI. Each kernel and each occupied worker slot runs model decisions in its own Node.js child process. Core owns private history, scheduling, authority, trusted tools and workspace locks. A child crash triggers cleanup of the affected subtree. Core and trusted packs still share a failure boundary. Embedded callbacks run in the host by default.
 - **`mixia-daemon`** is a planned companion project for stdio process supervision, heartbeat monitoring, session recovery, isolated execution and client Web APIs.
 
 ### Monorepo Packages
@@ -111,7 +111,7 @@ Mixia is organized into seven TypeScript Yarn Classic workspaces with strict pro
 |---|---|
 | [`mixia-core`](packages/mixia-core) | Provider- and UI-independent runtime: contracts, Zod 4 schemas, task registry, scheduler, syscalls, authorization, workspaces, locks, compaction, and recall |
 | [`mixia-history`](packages/mixia-history) | Generic typed append-only JSON Lines streams, sequence indexing, bidirectional cursor pagination, and literal search |
-| [`mixia-cli`](packages/mixia-cli) | Headless JSON-RPC 2.0 server over stdio, process lease, 25 API methods (including `server.heartbeat`), and dependency wiring |
+| [`mixia-cli`](packages/mixia-cli) | Headless JSON-RPC 2.0 server over stdio, process lease, 27 API methods (including `server.heartbeat`), and dependency wiring |
 | [`mixia-config`](packages/mixia-config) | `$DATA_DIR` initialization, bundled templates, TOML decoding/validation, worker/skill loading, and authorized `config.global` pack |
 | [`mixia-fs`](packages/mixia-fs) | Bounded UTF-8 filesystem tools (`fs.*`), lock tools, recoverable recycling, and SHA-256 `verify.asset` pack |
 | [`mixia-share`](packages/mixia-share) | Directional cross-workspace native file transfers (`share.copy`, `share.move`) preserving binary payloads |
@@ -250,9 +250,11 @@ Mixia is engineered for explicit, auditable trust boundaries:
 ## Project Status & Roadmap
 
 - **Phases 1–5 (Core, Syscalls, Abilities, Workspaces, Filesystem & Sharing)**: Implemented and covered by automated unit tests.
-- **Phases 6–7 (Model Adapters & Headless JSON-RPC 2.0 Server)**: Implemented across 7 packages and 25 JSON-RPC 2.0 methods, verified with scripted provider runs and unit tests.
+- **Phases 6–7 (Model Adapters & Headless JSON-RPC 2.0 Server)**: Implemented across 7 packages and 27 JSON-RPC 2.0 methods, verified with scripted provider runs and unit tests.
 - **Phase 8 (Persistence, Context Compaction & Recall)**: Checkpoints, session resume/delete, deterministic compaction, persisted tool-result views (`view-*`), and bounded task-scoped recall are implemented.
 - **Phase 9** implements [filesystem write locks](docs/design/access.md#10-file-locking). Planned work includes execution adapters, bidirectional RPC, separate daemon supervision, permission-isolated Bash, Python and Node.js environments, Git worktrees and privileged host tools.
+  The [shared worker pool](docs/design/worker-and-container-sharing.md) scales on demand to four workers by default. Inspect it with `worker.pool` and change its maximum with `worker.resize`. Core checks child waits, approvals and write locks for cycles. Docker containers remain planned.
+  Shrinking lets active turns finish and applies the new limit to every subsequent turn. Embedded hosts can call `await runtime.close()` to stop all task trees and drain agents. The CLI validates provider settings at startup and passes proxy and certificate settings to trusted child processes.
 - **Next milestones** include live multi-worker website MVP acceptance, long-session compaction benchmarks and machine-readable client schemas.
 
 See the full roadmap and verification records in [docs/plan.md](docs/plan.md#15-implementation-roadmap).
@@ -263,7 +265,7 @@ See the full roadmap and verification records in [docs/plan.md](docs/plan.md#15-
 
 | Document | Contents |
 |---|---|
-| [API Reference (JSON-RPC 2.0)](docs/api.md) | Wire protocol, error codes, notifications, batches, `server.heartbeat`, and all 25 methods |
+| [API Reference (JSON-RPC 2.0)](docs/api.md) | Wire protocol, error codes, notifications, batches, `server.heartbeat`, and all 27 methods |
 | [Data Directory & Configuration](docs/configuration.md) | `$DATA_DIR` layout, `config.toml`, context budgets, workers, skills, and `config.global` |
 | [Architecture & Roadmap](docs/plan.md) | Package layout, phase status, verification history, scenario checklist, and next steps |
 | [Agents, Tasks & Syscalls](docs/design/agents.md) | Kernel/worker model, task lifecycle, deliverables, recursive delegation, and core syscalls |

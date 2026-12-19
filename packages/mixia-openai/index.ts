@@ -5,6 +5,9 @@ import type { Model } from 'mixia-core'
 /** Expose the common provider configuration contract for both model factories. */
 export type { ProviderOptions }
 
+/** Expose configuration validation for hosts that defer provider construction. */
+export { providerSettings } from './provider/options.js'
+
 /** Build a Responses provider using explicit settings or the OpenAI environment key. */
 export function openAI(options: ProviderOptions = {}): Model {
     return adapter({ apiKey: process.env.OPENAI_API_KEY, ...options }, false)

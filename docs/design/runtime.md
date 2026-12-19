@@ -42,8 +42,9 @@ and prevent late messages from reviving terminal tasks.
 
 ### 12.1 Scheduling
 
-Kernels and all of their workers run cooperatively inside the **same Node.js `mixia-core`
-process**. The asynchronous, event-driven scheduler manages pending tasks, concurrent
+The CLI isolates kernel and worker decisions in separate Node.js processes.
+The [shared worker pool](worker-and-container-sharing.md) rotates across ready
+kernel families. The asynchronous scheduler manages pending tasks, concurrent
 inference, provider limits, worker availability, tool execution, permission requests, lock
 contention, cancellation, and parent notifications. Waiting tasks release inference
 capacity.
