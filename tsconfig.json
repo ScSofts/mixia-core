@@ -2,25 +2,31 @@
   "files": [],
   "references": [
     {
-      "path": "packages/mixia-history"
+      "path": "packages/core/mixia-history"
     },
     {
-      "path": "packages/mixia-core"
+      "path": "packages/core/mixia-rpc"
     },
     {
-      "path": "packages/mixia-config"
+      "path": "packages/core/mixia-core"
     },
     {
-      "path": "packages/mixia-fs"
+      "path": "packages/core/mixia-config"
     },
     {
-      "path": "packages/mixia-share"
+      "path": "packages/packs/mixia-fs"
     },
     {
-      "path": "packages/mixia-openai"
+      "path": "packages/packs/mixia-share"
     },
     {
-      "path": "packages/mixia-cli"
+      "path": "packages/providers/mixia-openai"
+    },
+    {
+      "path": "packages/apps/mixia-cli"
+    },
+    {
+      "path": "packages/apps/mixia-daemon"
     }
   ]
 }

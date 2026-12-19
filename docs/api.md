@@ -1,9 +1,11 @@
 # Mixia local API (JSON-RPC 2.0)
 
-Build with `yarn build`. [Initialize the data directory](configuration.md) once, then
-launch `node packages/mixia-cli/bin.js --path <directory> [workspace]` as a child
-process. The positional workspace overrides `workspace` in `config.toml`. The server
-creates the selected workspace if needed. Startup failures go to stderr and exit
+Build with `yarn build`. [Initialize the Mixia home](configuration.md) once via
+`mixia-daemon --init --path <directory>`, then either run `mixia-daemon` (see
+[daemon reference](daemon.md)) or launch
+`node packages/apps/mixia-cli/bin.js --path <directory> [workspace]` directly as a
+child process. The positional workspace overrides `workspace` in `config.toml`. The
+server creates the selected workspace if needed. Startup failures go to stderr and exit
 nonzero. Use Node directly to keep package manager logs off stdout.
 
 The process serves one trusted client over standard streams. The client can inspect
@@ -11,9 +13,9 @@ all workspaces, grant abilities and resume saved sessions in this home. Keep the
 streams private. The process opens no network listener. Use a separate `MIXIA_HOME`
 for each trust boundary.
 
-The [planned daemon](design/agents.md#21-process-model-and-crash-recovery) will use
-this interface for supervision, including `server.heartbeat` and `session.resume`.
-The current server requires no daemon.
+[`mixia-daemon`](daemon.md) supervises this interface over `mixia-rpc` stdio, using
+`rpc.hello`, `server.heartbeat`, `server.drain` and `session.resume`. Standalone trusted
+local clients can also connect directly without running the daemon.
 
 ## Messages
 
@@ -136,6 +138,8 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | Method | Parameters | Result or effect |
 |---|---|---|
 | `server.heartbeat` | — | Operational health snapshot: `status` (`"ok"`), `time`, `uptime_ms`, `active_tasks` and `pending_permissions` |
+| `server.drain` | `[timeout_ms]` | Reject new starts, wait up to `timeout_ms` for active kernels, cancel leftovers and exit cleanly (`{ drained, cancelled_kernels }`) |
+| `rpc.hello` | `RpcCapabilities` | Optional `mixia-rpc` capability negotiation (`protocol`, `bidirectional`, `cancel`, `drain`, limits) |
 | `worker.list` | — | Effective worker presets with `id`, `name`, `description`, `model`, `skills` and `supported_abilities` |
 | `worker.pool` | — | Shared pool snapshot with `maximum`, `allocated` and `busy` counts |
 | `worker.resize` | `maximum` (positive integer) | Set the runtime worker maximum and return the updated pool snapshot |

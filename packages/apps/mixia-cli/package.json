@@ -1,0 +1,20 @@
+{
+  "name": "mixia-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "mixia": "./bin.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "zod": "^4.1.0",
+    "mixia-config": "0.1.0",
+    "mixia-core": "0.1.0",
+    "mixia-rpc": "0.1.0",
+    "mixia-fs": "0.1.0",
+    "mixia-share": "0.1.0",
+    "mixia-openai": "0.1.0"
+  }
+}

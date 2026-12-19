@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { unlink, writeFile } from 'node:fs/promises'
 import { createRuntime } from 'mixia-core'
 import { filesystem } from 'mixia-fs'
-import { createApi } from '../packages/mixia-cli/dist/api/index.js'
+import { createApi } from '../packages/apps/mixia-cli/dist/api/index.js'
 import { temporaryDirectory } from './fixture.mjs'
 
 /** Build a single tool-call response for scripted runtime tests. */

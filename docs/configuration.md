@@ -1,24 +1,34 @@
 # Data directory and configuration
 
-Build the Yarn workspaces before using the local `mixia` command. In a checkout,
-`node packages/mixia-cli/bin.js` runs the same entry point.
+Build the Yarn workspaces before using the local `mixia-daemon` or `mixia` commands.
+In a checkout, `node packages/apps/mixia-daemon/bin.js` runs the daemon and
+`node packages/apps/mixia-cli/bin.js` runs the headless core server directly.
 
 ```powershell
 $DATA_DIR = Join-Path $PWD ".mixia"
-mixia --init --path $DATA_DIR
-mixia --path $DATA_DIR
+node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
+node packages/apps/mixia-daemon/bin.js --path $DATA_DIR
+```
+
+To run the headless stdio core server directly without the daemon:
+
+```powershell
+node packages/apps/mixia-cli/bin.js --path $DATA_DIR
 ```
 
 `--path` (or `-p`) selects a directory. Relative paths resolve from the current
 working directory. When omitted, Mixia uses `MIXIA_HOME` and then `.mixia`.
-An optional positional workspace overrides the startup workspace, for example
-`mixia --path $DATA_DIR website`.
+An optional positional workspace overrides the startup workspace for `mixia-cli`, for
+example `node packages/apps/mixia-cli/bin.js --path $DATA_DIR website`.
 
-Initialization installs [the bundled template](../packages/mixia-config/template)
-and exits. It fills missing files and preserves existing ones. Normal startup
-requires a root `config.toml`. If missing, Mixia exits with status 1, writes the
-initialization command to stderr and leaves the directory unchanged. Server
-stdout carries only [JSON Lines messages](api.md).
+Initialization belongs to `mixia-daemon --init`. It installs
+[the bundled template](../packages/apps/mixia-daemon/template) together with
+`$DATA_DIR/daemon/` (`daemon.toml`, `secrets.env`, `auth.token`, `versions.json`) and
+exits. It fills missing files and preserves existing ones. Normal startup requires a
+root `config.toml`. If missing, Mixia exits with status 1, writes the initialization
+command to stderr and leaves the directory unchanged. Core server stdout carries only
+[JSON Lines messages](api.md). See [daemon configuration](daemon.md) for `daemon.toml`
+and `secrets.env`.
 
 ## Layout
 
@@ -85,7 +95,7 @@ contextChars = 100000
   `MIXIA_CHAT_KEY` for that endpoint and `OPENAI_API_KEY` for OpenAI Responses.
   Keep credentials out of TOML and prompts.
 - `persist = false` keeps new histories in memory and disables session checkpoints. Workspaces remain on disk.
-- `limits` accepts the [core limit names](../packages/mixia-core/contracts/agent.ts).
+- `limits` accepts the [core limit names](../packages/core/mixia-core/contracts/agent.ts).
   `workers` caps the shared worker pool. Dedicated kernel processes count against
   inference limits during turns but use no worker slots. Idle worker processes
   retire after `workerIdleMs` milliseconds or sooner on contention. `agentMs`

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaults } from 'mixia-core'
-import { createScheduler } from '../packages/mixia-core/dist/scheduler/admission.js'
+import { createScheduler } from '../packages/core/mixia-core/dist/scheduler/admission.js'
 
 /** Use the first character as the kernel ID and longer IDs for worker tasks. */
 function state(tid) {

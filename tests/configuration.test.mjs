@@ -3,8 +3,9 @@ import { test } from 'node:test'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
-import { createServer } from '../packages/mixia-cli/dist/startup/server.js'
-import { initializeData, loadConfiguration } from 'mixia-config'
+import { createServer } from '../packages/apps/mixia-cli/dist/startup/server.js'
+import { loadConfiguration } from 'mixia-config'
+import { initializeData } from 'mixia-daemon'
 import { temporaryDirectory } from './fixture.mjs'
 
 test('server rejects an empty selected OpenAI key before starting any task', async (t) => {
@@ -27,7 +28,7 @@ test('server rejects an empty selected OpenAI key before starting any task', asy
 
 test('initialization preserves worker overrides and rejects invalid settings', async (t) => {
     const path = temporaryDirectory(t)
-    await assert.rejects(() => loadConfiguration(path, {}), /mixia --init --path/)
+    await assert.rejects(() => loadConfiguration(path, {}), /mixia-daemon --init --path/)
     await initializeData(path)
     const worker = join(path, 'workers', 'common', 'config.toml')
     await writeFile(worker, 'name = "custom"\nmodel = "local"\n')

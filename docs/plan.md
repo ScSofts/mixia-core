@@ -16,23 +16,26 @@ defines the messages exchanged with clients.
 
 ## 14. Project structure
 
-The seven Yarn Classic workspaces use TypeScript project references.
-Each package exposes its public API through `index.ts`.
+The nine Yarn Classic workspaces are grouped by architectural layer (`packages/core/*`,
+`packages/packs/*`, `packages/providers/*`, `packages/apps/*`) with strict TypeScript
+project references. Each package exposes its public API through `index.ts`.
 
-| Package | Responsibilities |
-|---|---|
-| `mixia-history` | Generic history streams, indexes, queries, search and JSON Lines storage. Core owns messages, authorization, compaction and recall. |
-| `mixia-core` | `contracts`, `schema` and `shared` define types, validation and common operations. The runtime coordinates tasks, permissions, inference and workspace storage. |
-| `mixia-cli` | `startup` handles arguments, the lease and dependency injection. `protocol` handles JSON Lines. `api` groups methods by resource. |
-| `mixia-config` | `data` manages initialization and file loading. `settings` handles TOML, validation and authorized changes. |
-| `mixia-fs` | `tools` contains file operations, locks and asset verification. |
-| `mixia-share` | `transfer` determines the direction and permissions for cross-workspace transfers. |
-| `mixia-openai` | `provider` converts model requests, validates responses and reports usage. |
+| Package | Path | Responsibilities |
+|---|---|---|
+| `mixia-history` | `packages/core/mixia-history` | Generic history streams, indexes, queries, search and JSON Lines storage. Core owns messages, authorization, compaction and recall. |
+| `mixia-rpc` | `packages/core/mixia-rpc` | Bidirectional JSON-RPC 2.0 JSON Lines transport: bounded framing, capability negotiation (`rpc.hello`), deadlines, `rpc.cancel`, drain and stream backpressure. |
+| `mixia-core` | `packages/core/mixia-core` | `contracts`, `schema` and `shared` define types, validation and common operations. The runtime coordinates tasks, permissions, inference and workspace storage. |
+| `mixia-config` | `packages/core/mixia-config` | Runtime configuration loading, TOML decoding/validation, worker/skill discovery and the authorized `config.global` pack. |
+| `mixia-fs` | `packages/packs/mixia-fs` | `tools` contains file operations, locks and asset verification. |
+| `mixia-share` | `packages/packs/mixia-share` | `transfer` determines the direction and permissions for cross-workspace transfers. |
+| `mixia-openai` | `packages/providers/mixia-openai` | `provider` converts model requests, validates responses and reports usage. |
+| `mixia-cli` | `packages/apps/mixia-cli` | Lean headless JSON-RPC 2.0 core stdio server (`mixia-rpc`), process lease and API method wiring. |
+| `mixia-daemon` | `packages/apps/mixia-daemon` | Home initialization (`--init`), `daemon.toml`, `secrets.env`, bearer auth, core version registry/switcher, process supervision, crash recovery and multi-client HTTP + WebSocket gateway. |
 
-The [task registry](../packages/mixia-core/task/registry.ts) tracks ownership and lifecycle.
-[Task state](../packages/mixia-core/task/state.ts) holds private mailboxes.
+The [task registry](../packages/core/mixia-core/task/registry.ts) tracks ownership and lifecycle.
+[Task state](../packages/core/mixia-core/task/state.ts) holds private mailboxes.
 The CLI loads [configuration](configuration.md) and injects providers and packs
-through [core contracts](../packages/mixia-core/contracts.ts).
+through [core contracts](../packages/core/mixia-core/contracts.ts).
 
 ## 15. Implementation roadmap
 
@@ -134,8 +137,8 @@ and [write scopes](design/access.md#10-file-locking).
 | 9.1 | Reserve filesystem writes atomically. Conflicts leave no changes or partial locks. Preserve explicit task locks. |
 | 9.1a | Local CLI agent processes and a shared worker pool. Verify one-slot delegation, deadlock detection, fair admission, resizing and isolated crashes. |
 | 9.2 | Inject execution contracts into core. Verify authorization, cancellation and cleanup with a fake adapter. |
-| 9.3 | Extract `mixia-rpc`. Exercise negotiation, bounded bidirectional calls, deadlines and existing clients. |
-| 9.4 | Build `mixia-daemon` separately. Supervise startup, heartbeat, restart and recovery without replaying side effects. |
+| 9.3 | **Done.** Extracted `mixia-rpc` with capability negotiation (`rpc.hello`), bounded bidirectional calls, deadlines, `rpc.cancel`, backpressure and backwards compatibility for existing clients. |
+| 9.4 | **Done.** Built `mixia-daemon` with home initialization (`--init`), supervision, heartbeats, backoff/circuit breaker, reconcilers, interrupted-session recovery without side-effect replay, version registry/switching with rollback, `secrets.env` isolation and authenticated multi-client HTTP + WebSocket gateway. |
 | 9.5 | Add `mixia-sandbox` with Bash. Verify read-only defaults, writable scopes, mount replacement and descendant termination. |
 | 9.6 | Add Python and Node.js with independent resource and network policies. Verify incompatible tasks cannot share containers. |
 | 9.7 | Introduce Git worktrees. Preserve uncommitted changes, lineage, protected files and merge conflict semantics. |

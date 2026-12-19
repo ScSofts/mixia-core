@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createRuntime } from 'mixia-core'
-import { createApi } from '../packages/mixia-cli/dist/api/index.js'
+import { createApi } from '../packages/apps/mixia-cli/dist/api/index.js'
 import { temporaryDirectory } from './fixture.mjs'
 
 test('a worker can submit and be accepted with a single inference slot', async (t) => {
