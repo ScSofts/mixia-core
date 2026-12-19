@@ -40,6 +40,30 @@ export interface Response {
 export type Model = (input: Inference) => Promise<Response>
 
 /**
+ * One exclusive agent assignment. The task ID and kernel owner are immutable.
+ * A worker slot can have many successive assignments, each with its own identity.
+ * Kernels have dedicated agents outside the numbered worker pool.
+ */
+export interface AssignmentIdentity {
+    tid: string
+    kernel_tid: string
+    assignment: string
+    slot?: number
+}
+
+/**
+ * Start a private agent for an assignment. Report unexpected exit even between
+ * turns. close must be idempotent and resolve only after execution has stopped.
+ */
+export type AgentFactory = (
+    identity: AssignmentIdentity,
+    fail: (error: Error) => void,
+) => {
+    execute: Executor
+    close: () => Promise<void>
+}
+
+/**
  * Allow a trusted host to run inference with private task context.
  * The mailbox and results are for the current round. Do not publish these values.
  */

@@ -8,9 +8,16 @@ import type { Publish } from '../event/stream.js'
 import type { PermissionRequest } from '../contracts.js'
 import { contains, type Catalog } from './catalog.js'
 import type { Grants } from './grants.js'
+import type { Dependencies } from '../scheduler/dependencies.js'
 
 /** Track pending grant requests until approval, denial or task cancellation. */
-export function createRequests(reg: Registry, catalog: Catalog, publish: Publish, { route, change }: Grants) {
+export function createRequests(
+    reg: Registry,
+    catalog: Catalog,
+    publish: Publish,
+    { route, change }: Grants,
+    dependencies: Dependencies,
+) {
     const pending = new Map<string, { request: PermissionRequest; finish: (approved: boolean) => void }>()
 
     /** Verify the assigned approver and current authority before applying a decision. */
@@ -49,12 +56,14 @@ export function createRequests(reg: Registry, catalog: Catalog, publish: Publish
             reason,
             approver: a?.task.tid ?? 'user',
         }
+        const clearWait = a ? dependencies.approval(s.task.tid, a.task.tid) : undefined
         return new Promise<boolean>((resolve) => {
             /** Resolve the outstanding request as denied when its task aborts. */
             const cancel = () => finish(false)
 
             /** Remove the request and cancellation listener before settling the caller. */
             function finish(approved: boolean) {
+                clearWait?.()
                 pending.delete(id)
                 s.controller.signal.removeEventListener('abort', cancel)
                 if (!approved) {

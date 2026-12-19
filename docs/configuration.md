@@ -64,6 +64,9 @@ skills = []
 [limits]
 depth = 8
 concurrency = 8
+workers = 4
+workerIdleMs = 30000
+agentMs = 180000
 perModel = 4
 active = 64
 rounds = 100
@@ -83,6 +86,11 @@ contextChars = 100000
   Keep credentials out of TOML and prompts.
 - `persist = false` keeps new histories in memory and disables session checkpoints. Workspaces remain on disk.
 - `limits` accepts the [core limit names](../packages/mixia-core/contracts/agent.ts).
+  `workers` caps the shared worker pool. Dedicated kernel processes count against
+  inference limits during turns but use no worker slots. Idle worker processes
+  retire after `workerIdleMs` milliseconds or sooner on contention. `agentMs`
+  bounds one CLI agent decision including startup, in milliseconds. These three
+  settings require positive integers. Live resizing does not modify TOML.
   Optional `tokens` and `cost` cap reported usage across a kernel tree. Set
   `MIXIA_INPUT_PRICE` and `MIXIA_OUTPUT_PRICE` per million tokens to track cost.
 - `generation` passes numeric `temperature`, `top_p`, `max_output_tokens` or

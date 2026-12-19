@@ -1,4 +1,5 @@
 import { createActivity } from './activity.js'
+import { createDependencies } from '../scheduler/dependencies.js'
 import { notifyAll } from '../shared/values.js'
 import { check, runtimeError } from '../common.js'
 import type { Publish } from '../event/stream.js'
@@ -24,7 +25,7 @@ export interface FileLock extends WriteScope {
 }
 
 /** Coordinate exclusive path writers and cancellable waiters within this runtime. */
-export function createLocks(publish: Publish) {
+export function createLocks(publish: Publish, dependencies = createDependencies()) {
     const activity = createActivity()
     const locks = new Map<FileLock, 'task' | 'operation'>()
     const waiters = new Set<() => void>()
@@ -49,9 +50,9 @@ export function createLocks(publish: Publish) {
     }
 
     /** Exclude other owners and prevent concurrent calls sharing one owner from racing. */
-    function conflict(workspace: string, path: string, owner: string, starting = false) {
+    function conflicts(workspace: string, path: string, owner: string, starting = false) {
         const target = canonical(path)
-        return [...locks.keys()].some((lock) => {
+        return [...locks.keys()].filter((lock) => {
             const held = canonical(lock.path)
             return (
                 lock.workspace_id === workspace &&
@@ -64,7 +65,7 @@ export function createLocks(publish: Publish) {
     /** Preserve the conflict code for other writers while rejecting unreserved targets separately. */
     function available(workspace: string, path: string, owner: string, starting = false) {
         relativePath(path)
-        check(!conflict(workspace, path, owner, starting), 'Locked path ' + path, 'LOCKED')
+        check(!conflicts(workspace, path, owner, starting).length, 'Locked path ' + path, 'LOCKED')
     }
 
     /** Require an owned reservation on the target or an ancestor, never just a child. */
@@ -125,6 +126,7 @@ export function createLocks(publish: Publish) {
     ) {
         relativePath(path)
         return new Promise<FileLock>((resolve, reject) => {
+            let clearWait: (() => void) | undefined
             const timer = setTimeout(() => finish(runtimeError('TIMEOUT', 'Lock timed out')), timeout)
 
             /** Finish the pending acquisition with the caller's cancellation reason. */
@@ -132,6 +134,7 @@ export function createLocks(publish: Publish) {
 
             /** Remove the timer and outstanding listeners before resolving or rejecting. */
             function finish(error?: unknown) {
+                clearWait?.()
                 clearTimeout(timer)
                 waiters.delete(attempt)
                 signal.removeEventListener('abort', abort)
@@ -145,8 +148,9 @@ export function createLocks(publish: Publish) {
                 if (signal.aborted) {
                     return abort()
                 }
-                if (conflict(workspace_id, path, owner_tid)) {
-                    return
+                const owners = conflicts(workspace_id, path, owner_tid, false).map((lock) => lock.owner_tid)
+                if (owners.length) {
+                    return block(owners)
                 }
                 finish()
                 const existing = [...locks.keys()].find((lock) => taskLock(lock, workspace_id, path))
@@ -156,6 +160,15 @@ export function createLocks(publish: Publish) {
                     publish({ type: 'lock_acquired', tid: owner_tid, workspace_id, path })
                 }
                 resolve({ ...lock })
+            }
+            /** Refresh dependencies as individual conflicting owners release their locks. */
+            function block(owners: string[]) {
+                clearWait?.()
+                try {
+                    clearWait = dependencies.wait(owner_tid, owners, 'all')
+                } catch (error) {
+                    finish(error)
+                }
             }
             waiters.add(attempt)
             signal.addEventListener('abort', abort, { once: true })
@@ -179,6 +192,7 @@ export function createLocks(publish: Publish) {
         notifyAll(waiters)
     }
     return {
+        dependencies,
         writable,
         withWrites,
         snapshot,

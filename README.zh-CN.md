@@ -69,7 +69,7 @@
 - **明文会话检查点与安全清理**：客户端可通过 `session.list` 查看检查点、通过 `session.resume` 携带原 Kernel 历史在原工作区恢复新任务树（不重放未完成调用，也不恢复旧权限），或通过 `history.delete` 永久删除非活跃会话及其全部日志。
 
 ### 5. 无头 JSON-RPC 2.0 本地 API
-- **标准 JSON-RPC 2.0（JSON Lines 帧格式）**：stdin/stdout 每行一条 UTF-8 JSON 消息，全链路 Zod 校验，提供 25 个标准方法、标准 JSON-RPC 2.0 错误码（`-32700`..`-32603`）与 Mixia 服务端错误码（`-32000`..`-32010`），完整支持无响应通知（Notification）与批量请求（Batch）。
+- **标准 JSON-RPC 2.0（JSON Lines 帧格式）**：stdin/stdout 每行一条 UTF-8 JSON 消息，全链路 Zod 校验，提供 27 个标准方法、标准 JSON-RPC 2.0 错误码（`-32700`..`-32603`）与 Mixia 服务端错误码（`-32000`..`-32010`），完整支持无响应通知（Notification）与批量请求（Batch）。
 - **实时可观测性与心跳探活**：运行时事件通过 `runtime.event` 通知实时推送（`task_*`、`ability_*`、`tool_*`、`lock_*`、`workspace_*`）。挂起的 `task.wait` 不会阻塞并发的 `server.heartbeat`、`permission.decide`、`task.cancel` 或查询请求。
 - **客户端掌控交互与展示**：服务端不监听任何网络端口，不在 stdout 输出横幅或交互提示，可轻松集成至终端 UI、桌面应用、IDE 插件或自动化编排系统。
 
@@ -87,9 +87,9 @@
            基于 stdio 的 JSON-RPC 2.0
                     |
              mixia-core (Node.js)
-             |-- Kernel 与递归 Worker 任务树
+             |-- 独立 Kernel 进程与共享 Worker 进程池
              |-- 调度器、系统调用、权限与私有历史
-             |-- 受信任的工具与模型适配器
+             |-- 受信任的工具与私有进程间通信
              +-- 工作区管理与共享写锁
                  |-- 项目 A（文件与 WORKSPACE.md）
                  |-- 项目 B（文件与 WORKSPACE.md）
@@ -100,7 +100,7 @@
 
 Mixia 将无头 Agent 内核与面向网络的服务管理解耦为两个独立项目：
 
-- **`mixia-core`** *（本仓库）* — 无头多 Agent 运行时，仅通过本地 stdio 提供 JSON-RPC 2.0（JSON Lines）接口、不监听任何网络端口。Kernel 及其所有 Worker 协作运行在**同一个 Node.js 进程**内，且**所有任务均可中断**并持久化检查点、历史日志与 `ViewStore`；负责系统调用、权限校验、工作区和写锁管理，并通过受信任的能力包执行工具。
+- **`mixia-core`** 在本地 CLI 中通过 stdio 提供 JSON-RPC 2.0 服务。每个 Kernel 和每个已分配的 Worker 各用一个独立的 Node.js 子进程执行模型决策。主进程负责调度、私有历史、权限、受信任的工具和工作区写锁。子进程崩溃时，运行时会清理受影响的任务树。主进程和受信任的工具仍共享故障风险。嵌入模式默认在宿主进程执行回调。
 - **`mixia-daemon`**（规划中的独立项目）将通过标准输入输出管理核心进程、监测心跳、恢复会话、监管隔离执行环境，并向客户端提供 Web API。
 
 ### Monorepo 包结构
@@ -111,7 +111,7 @@ Mixia 由 7 个 TypeScript Yarn Classic Workspace 包组成，采用严格的项
 |---|---|
 | [`mixia-core`](packages/mixia-core) | 独立于模型与界面的核心运行时：契约、Zod 4 Schema、任务注册表、调度器、系统调用、鉴权、工作区、文件锁、压缩与回溯 |
 | [`mixia-history`](packages/mixia-history) | 通用类型化追加写 JSON Lines 流、序列索引、双向游标分页与字面量搜索 |
-| [`mixia-cli`](packages/mixia-cli) | 基于 stdio 的无头 JSON-RPC 2.0 服务端、进程租约、25 个 API 方法（含 `server.heartbeat`）与依赖装配 |
+| [`mixia-cli`](packages/mixia-cli) | 基于 stdio 的无头 JSON-RPC 2.0 服务端、进程租约、27 个 API 方法（含 `server.heartbeat`）与依赖装配 |
 | [`mixia-config`](packages/mixia-config) | `$DATA_DIR` 初始化、内置模板、TOML 解析校验、Worker/技能加载与受控的 `config.global` 能力包 |
 | [`mixia-fs`](packages/mixia-fs) | 有界 UTF-8 文件操作（`fs.*`）、锁工具、可恢复回收站与 SHA-256 资产校验（`verify.asset`） |
 | [`mixia-share`](packages/mixia-share) | 带方向权限校验的跨工作区原生文件传输（`share.copy`、`share.move`），无损保留二进制内容 |
@@ -250,9 +250,10 @@ Mixia 致力于提供清晰、可审计的信任边界：
 ## 项目进度与路线图
 
 - **第 1–5 阶段（核心运行时、系统调用、能力体系、工作区、文件系统与共享传输）**：已完成并通过自动化单元测试。
-- **第 6–7 阶段（模型适配器与无头 JSON-RPC 2.0 服务端）**：已完成 7 个包与 25 个 JSON-RPC 2.0 方法，并通过脚本化模型响应与单元测试验证。
+- **第 6–7 阶段（模型适配器与无头 JSON-RPC 2.0 服务端）**：已完成 7 个包与 27 个 JSON-RPC 2.0 方法，并通过脚本化模型响应与单元测试验证。
 - **第 8 阶段（持久化、上下文压缩与回溯）**：已实现会话检查点、恢复/删除、确定性压缩、持久化工具结果视图（`view-*`）与受权限校验的私有回溯。
 - **第 9 阶段**已实现[文件系统写锁](docs/design/access.md#10-file-locking)。执行适配器、双向 RPC、独立守护进程、按授权范围隔离的 Bash、Python 和 Node.js 环境、Git 工作树与特权宿主工具仍在规划中。
+  [共享 Worker 池](docs/design/worker-and-container-sharing.md)按需扩缩，默认最多 4 个 Worker。使用 `worker.pool` 查看状态，使用 `worker.resize` 调整上限。运行时检查任务等待、权限请求与写锁间的循环依赖。Docker 容器仍在规划中。
 - **后续里程碑**包括真实模型多 Worker 网站 MVP 验证、长会话压缩评估和机器可读的客户端 Schema。
 
 详细阶段状态与验证记录请参阅 [docs/plan.md](docs/plan.md#15-implementation-roadmap)。
@@ -263,7 +264,7 @@ Mixia 致力于提供清晰、可审计的信任边界：
 
 | 文档 | 内容概览 |
 |---|---|
-| [API 参考（JSON-RPC 2.0）](docs/api.md) | 协议规范、错误码、通知、批量请求、`server.heartbeat` 与全部 25 个方法 |
+| [API 参考（JSON-RPC 2.0）](docs/api.md) | 协议规范、错误码、通知、批量请求、`server.heartbeat` 与全部 27 个方法 |
 | [数据目录与配置](docs/configuration.md) | `$DATA_DIR` 结构、`config.toml`、上下文预算、Worker、技能与 `config.global` |
 | [架构与路线图](docs/plan.md) | 包划分、各阶段进度、验证记录、场景清单与下一步计划 |
 | [Agent、任务与系统调用](docs/design/agents.md) | Kernel/Worker 模型、任务生命周期、交付物、递归委派与核心系统调用 |

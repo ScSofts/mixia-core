@@ -1,4 +1,5 @@
 import type { Catalog } from './catalog.js'
+import type { Dependencies } from '../scheduler/dependencies.js'
 import type { Registry, State } from '../task/registry.js'
 import type { Args, Limits } from '../contracts.js'
 import { string, strings } from '../common.js'
@@ -15,10 +16,11 @@ export function createAccess(
     publish: Publish,
     compatible: Compatible,
     services: Services,
+    dependencies: Dependencies,
 ) {
     const grants = createGrants(reg, catalog, publish, compatible)
     const { delegate, change } = grants
-    const { request, decide, fulfill, requests } = createRequests(reg, catalog, publish, grants)
+    const { request, decide, fulfill, requests } = createRequests(reg, catalog, publish, grants, dependencies)
     const run = createToolRunner(catalog, limits, publish, services)
 
     /** Restrict grant changes to direct children and resolve newly satisfied requests. */

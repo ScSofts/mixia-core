@@ -1,5 +1,9 @@
 /** Expose the host and extension type contracts. */
 export * from './contracts.js'
+/** Launch isolated kernel and worker assignments over private Node IPC. */
+export { processAgents } from './process/supervisor.js'
+/** Bind a trusted model factory inside an isolated agent entry point. */
+export { serveAgent } from './process/agent.js'
 /** Expose common validators, identifiers and errors. */
 export * from './common.js'
 /** Expose operational event subscriptions. */

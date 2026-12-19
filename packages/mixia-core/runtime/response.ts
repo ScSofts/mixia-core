@@ -27,6 +27,7 @@ export function createHandler(
     reg: Registry,
     sys: TaskCalls,
     call: Call,
+    close: (tid: string) => Promise<void>,
     release: (s: State) => void,
     viewPolicy: ViewPolicy = viewDefaults,
 ) {
@@ -51,8 +52,14 @@ export function createHandler(
         }
         check(deliverable, 'Submit a structured deliverable')
         check(reg.children(s).every(terminal), 'Resolve all children before completion')
-        s.task.deliverable = deliverable
+        await close(s.task.tid)
+        s.controller.signal.throwIfAborted()
+        if (s.inbox.length) {
+            return false
+        }
+        // Mail during process teardown keeps the task and its explicit locks alive.
         release(s)
+        s.task.deliverable = deliverable
         reg.transition(s, s.task.parent_tid ? 'submitted' : 'accepted')
         return true
     }

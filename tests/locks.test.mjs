@@ -12,6 +12,26 @@ const scope = (path, workspace_id = 'work') => ({ workspace_id, path })
 const hold = (locks, path, owner = 'other', id = 'work') =>
     locks.acquire(id, path, owner, 1000, new globalThis.AbortController().signal)
 
+test('reject circular joins and lock waits without rejecting an independent any-child alternative', async () => {
+    const locks = createLocks(() => undefined)
+    await hold(locks, 'src', 'parent')
+    const clear = locks.dependencies.wait('parent', ['child'], 'all', true)
+    await assert.rejects(hold(locks, 'src/item', 'child'), { code: 'DEADLOCK' })
+    clear()
+    const any = locks.dependencies.wait('parent', ['child', 'other'], 'any', true)
+    const pending = hold(locks, 'src/item', 'child')
+    const approve = locks.dependencies.approval('other', 'parent')
+    any()
+    approve()
+    locks.release('parent')
+    assert.equal((await pending).owner_tid, 'child')
+    await hold(locks, 'dist', 'other')
+    const blocked = hold(locks, 'dist', 'child')
+    await assert.rejects(hold(locks, 'src', 'other'), { code: 'DEADLOCK' })
+    locks.release('other')
+    assert.equal((await blocked).owner_tid, 'child')
+})
+
 test('atomic write scopes exclude overlapping writers until cleanup finishes', async () => {
     const locks = createLocks(() => undefined)
     const stopped = Promise.withResolvers()

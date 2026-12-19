@@ -12,16 +12,18 @@ import {
 } from '../schema.js'
 import { check } from '../common.js'
 import { defaults } from '../contracts.js'
-import type { Executor, Limits, Model, Skill, WorkerPreset, Args } from '../contracts.js'
+import type { AgentFactory, Executor, Limits, Model, Skill, WorkerPreset, Args } from '../contracts.js'
 
 /**
  * Configures a host runtime and the storage root it controls.
- * An explicit executor handles complete rounds. Otherwise the model map selects a
+ * An agent factory takes precedence and isolates each admitted assignment.
+ * An explicit embedded executor handles rounds. Otherwise the model map selects a
  * provider with a default fallback. Persistence writes plaintext journals.
  * The optional token counter receives a model name and serialized text.
  */
 export interface Options {
     directory: string
+    agentFactory?: AgentFactory
     executor?: Executor
     model?: string
     models?: Record<string, Model>
@@ -45,6 +47,7 @@ const hostLimits = limitsSchema.extend({
 })
 const runtimeOptions = z.object({
     directory: nonempty,
+    agentFactory: callable<AgentFactory>().optional(),
     executor: callable<Executor>().optional(),
     model: nonempty.optional(),
     models: z.record(nonempty, callable<Model>()).optional(),

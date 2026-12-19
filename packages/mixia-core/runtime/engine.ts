@@ -1,6 +1,8 @@
 import { assignmentSchema, validate, viewDefaults, type ViewPolicy, type ViewRecord } from '../schema.js'
 import { errorText, isRuntimeError } from '../common.js'
-import type { Assignment, Executor, Limits, MessageList } from '../contracts.js'
+import type { Assignment, AgentFactory, Limits, MessageList } from '../contracts.js'
+import { createScheduler } from '../scheduler/admission.js'
+import type { Dependencies } from '../scheduler/dependencies.js'
 import type { Publish } from '../event/stream.js'
 import { terminal, wake, waitForResult, type Registry, type State } from '../task/registry.js'
 import { createTaskCalls } from '../syscall/tasks.js'
@@ -30,14 +32,22 @@ export function createEngine(
     reg: Registry,
     limits: Limits,
     publish: Publish,
-    execute: Executor,
+    open: AgentFactory,
+    dependencies: Dependencies,
     hooks: Hooks,
     viewPolicy: ViewPolicy = viewDefaults,
 ) {
-    const infer = createInference(reg, limits, publish, execute, hooks.infer)
+    const scheduler = createScheduler(limits, open, (s, error) => void stop(s, error))
+    const infer = createInference(reg, limits, publish, scheduler, hooks.infer)
+
+    /** Close live assignments before publishing outcomes or releasing locks. */
+    async function release(s: State) {
+        await scheduler.close(s.task.tid)
+        hooks.release(s)
+    }
 
     /** Start cancellation of every direct child and return the cleanup promises. */
-    const stopChildren = (state: State) => reg.children(state).map(stop)
+    const stopChildren = (state: State) => reg.children(state).map((child) => stop(child))
 
     /** Validate capacity and assignment before registering and queuing work. */
     async function spawn(
@@ -62,7 +72,7 @@ export function createEngine(
     }
 
     /** Abort a task tree and release resources only once outstanding work stops. */
-    function stop(s: State): Promise<void> {
+    function stop(s: State, fault?: Error): Promise<void> {
         if (terminal(s)) {
             return Promise.resolve()
         }
@@ -72,13 +82,30 @@ export function createEngine(
         reg.transition(s, 'cancelling')
         s.controller.abort()
         wake(s)
-        s.stopping = Promise.all([s.job, ...stopChildren(s)]).then(() => {
-            hooks.release(s)
+        s.stopping = Promise.all([s.job, ...stopChildren(s)]).then(async () => {
+            await release(s)
+            if (fault) {
+                return failed(s, fault)
+            }
             reg.transition(s, 'cancelled')
         })
         return s.stopping
     }
-    const sys = createTaskCalls(reg, publish, start, stop, (input, p) => spawn(input, p.task.workspace_id, p))
+    const sys = createTaskCalls(
+        reg,
+        publish,
+        start,
+        stop,
+        (input, p) => spawn(input, p.task.workspace_id, p),
+        dependencies,
+    )
+
+    /** Record private diagnostics while exposing only the failure code on the event stream. */
+    function failed(s: State, error: unknown) {
+        s.task.error = errorText(error)
+        s.task.error_code = isRuntimeError(error) ? error.code : 'EXECUTION_FAILED'
+        reg.transition(s, 'failed')
+    }
 
     /** Queue a new or revised task and settle failures after its children stop. */
     function start(s: State) {
@@ -88,17 +115,14 @@ export function createEngine(
                 return
             }
             await Promise.all(stopChildren(s))
-            if (s.controller.signal.aborted) {
-                return
+            await release(s)
+            if (!s.controller.signal.aborted) {
+                failed(s, error)
             }
-            hooks.release(s)
-            s.task.error = errorText(error)
-            s.task.error_code = isRuntimeError(error) ? error.code : 'EXECUTION_FAILED'
-            reg.transition(s, 'failed')
         })
     }
 
-    const handle = createHandler(reg, sys, hooks.call, hooks.release, viewPolicy)
+    const handle = createHandler(reg, sys, hooks.call, scheduler.close, hooks.release, viewPolicy)
 
     /** Alternate inference and response handling until completion or cancellation. */
     async function run(s: State) {
@@ -110,6 +134,7 @@ export function createEngine(
         }
     }
     return {
+        workers: scheduler.workers,
         spawn,
         stop,
         /** Resolve the current task outcome once it is submitted or terminal. */

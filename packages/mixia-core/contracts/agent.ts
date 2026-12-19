@@ -29,13 +29,18 @@ export interface Skill {
 
 /**
  * Bounds execution per kernel tree and per inference request.
- * Concurrency and perModel count active inference slots. Timeouts use milliseconds.
+ * Concurrency and perModel count active inference slots. Workers limits concurrent
+ * worker agents across kernels. workerIdleMs retires idle assignments. agentMs
+ * bounds one CLI process turn including startup. Timeouts use milliseconds.
  * Tokens and cost accumulate across the tree. contextChars limits a single request
  * when no token window is configured.
  */
 export interface Limits {
     depth: number
     concurrency: number
+    workers: number
+    workerIdleMs: number
+    agentMs: number
     perModel: number
     active: number
     rounds: number
@@ -50,6 +55,9 @@ export interface Limits {
 export const defaults: Limits = {
     depth: 8,
     concurrency: 8,
+    workers: 4,
+    workerIdleMs: 30_000,
+    agentMs: 180_000,
     perModel: 4,
     active: 64,
     rounds: 100,

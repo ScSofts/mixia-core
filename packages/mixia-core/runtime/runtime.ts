@@ -69,13 +69,21 @@ export async function createRuntime(input: Options) {
         events.publish,
         compatible,
         services(options.context, manual, removeHistory),
+        storage.locks.dependencies,
     )
     const { call, fork, ownsFork } = createWorkspaceCalls(storage, access.call, viewPolicy)
+    const execute = createExecutor(options)
     const engine = createEngine(
         reg,
         limits,
         publish,
-        createExecutor(options),
+        options.agentFactory ??
+            (() => ({
+                execute,
+                /** Embedded executors own no child process handles. */
+                close: async () => undefined,
+            })),
+        storage.locks.dependencies,
         {
             prepare: prepare(access, fork),
             /** Confirm delegated leaves still belong to the parent just before registration. */
@@ -124,6 +132,7 @@ export async function createRuntime(input: Options) {
         },
         removeHistory,
         listWorkers,
+        workerPool: engine.workers,
         tree,
         session,
         storage,

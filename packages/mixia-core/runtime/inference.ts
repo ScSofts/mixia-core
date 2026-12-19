@@ -1,12 +1,12 @@
 import { messageListSchema } from '../schema/message/index.js'
 import { modelMessage } from '../message/model.js'
-import type { Executor, Inference, Limits } from '../contracts.js'
+import type { Inference, Limits } from '../contracts.js'
 import type { Publish } from '../event/stream.js'
 import type { Registry, State } from '../task/registry.js'
 import { usage } from '../task/state.js'
 import { check } from '../common.js'
 import { responseSchema, validate } from '../schema.js'
-import { createScheduler } from '../scheduler/queue.js'
+import type { Scheduler } from '../scheduler/admission.js'
 
 /** Builds the model input that depends on current authority and private task state. */
 export type Infer = (state: State) => Pick<Inference, 'messages' | 'tools' | 'generation'>
@@ -16,11 +16,9 @@ export function createInference(
     reg: Registry,
     limits: Limits,
     publish: Publish,
-    execute: Executor,
+    { acquire }: Scheduler,
     infer: Infer,
 ) {
-    const acquire = createScheduler(limits)
-
     /** Enforce spending limits across the entire kernel tree. */
     function budget(s: State) {
         const { tokens, cost } = usage(reg.family(s.task.kernel_tid).map((item) => item.task))
@@ -48,7 +46,7 @@ export function createInference(
             controller: { signal },
         } = s
         check(++task.rounds <= limits.rounds, 'Round limit exceeded', 'LIMIT')
-        const release = await acquire(s.model, signal)
+        const { execute, release } = await acquire(s)
         try {
             signal.throwIfAborted()
             budget(s)

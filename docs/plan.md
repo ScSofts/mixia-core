@@ -12,6 +12,7 @@ defines the messages exchanged with clients.
 - [Abilities, workspaces and files](design/access.md)
 - [Context, scheduling and models](design/runtime.md)
 - [Context compression and recall](design/compression.md)
+- [Shared worker pool and process ownership](design/worker-and-container-sharing.md)
 
 ## 14. Project structure
 
@@ -131,6 +132,7 @@ and [write scopes](design/access.md#10-file-locking).
 |---|---|
 | 9.0 | Align the design around independent environments and daemon supervision. |
 | 9.1 | Reserve filesystem writes atomically. Conflicts leave no changes or partial locks. Preserve explicit task locks. |
+| 9.1a | Local CLI agent processes and a shared worker pool. Verify one-slot delegation, deadlock detection, fair admission, resizing and isolated crashes. |
 | 9.2 | Inject execution contracts into core. Verify authorization, cancellation and cleanup with a fake adapter. |
 | 9.3 | Extract `mixia-rpc`. Exercise negotiation, bounded bidirectional calls, deadlines and existing clients. |
 | 9.4 | Build `mixia-daemon` separately. Supervise startup, heartbeat, restart and recovery without replaying side effects. |

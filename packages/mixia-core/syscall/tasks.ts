@@ -4,6 +4,7 @@ import type { Args, Assignment } from '../contracts.js'
 import type { Registry, State } from '../task/registry.js'
 import { ready, result, terminal, until, wake } from '../task/registry.js'
 import { check, string, strings } from '../common.js'
+import type { Dependencies } from '../scheduler/dependencies.js'
 import type { Publish } from '../event/stream.js'
 
 /** Bind delegation, review, messaging and waiting to the caller's task tree. */
@@ -13,6 +14,7 @@ export function createTaskCalls(
     start: (s: State) => void,
     stop: (s: State) => Promise<void>,
     spawn: (a: Assignment, p: State) => Promise<State>,
+    dependencies: Dependencies,
 ) {
     /** Deliver mail to a parent or direct child and reopen a submitted child for revision. */
     function send(s: State, tid: string, prompt: string) {
@@ -59,8 +61,13 @@ export function createTaskCalls(
             /** Apply the requested any-child or all-children readiness condition. */
             const done = () => (a.mode === 'all' ? children.every(ready) : children.some(ready))
             // Mail must be processed before resuming a blocked wait (e.g. to grant access).
-            if (!done()) {
+            const pending = children.filter((child) => !ready(child)).map((child) => child.task.tid)
+            const clear =
+                done() || s.inbox.length ? undefined : dependencies.wait(s.task.tid, pending, a.mode, true)
+            try {
                 await until(s, () => done() || !!s.inbox.length)
+            } finally {
+                clear?.()
             }
             return done() ? children.filter(ready).map(result) : { interrupted: 'mail' }
         },
