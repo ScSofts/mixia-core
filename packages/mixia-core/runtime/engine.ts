@@ -1,5 +1,5 @@
 import { assignmentSchema, validate, viewDefaults, type ViewPolicy, type ViewRecord } from '../schema.js'
-import { errorText, isRuntimeError } from '../common.js'
+import { check, errorText, isRuntimeError } from '../common.js'
 import type { Assignment, AgentFactory, Limits, MessageList } from '../contracts.js'
 import { createScheduler } from '../scheduler/admission.js'
 import type { Dependencies } from '../scheduler/dependencies.js'
@@ -39,6 +39,7 @@ export function createEngine(
 ) {
     const scheduler = createScheduler(limits, open, (s, error) => void stop(s, error))
     const infer = createInference(reg, limits, publish, scheduler, hooks.infer)
+    let closing: Promise<void> | undefined
 
     /** Close live assignments before publishing outcomes or releasing locks. */
     async function release(s: State) {
@@ -58,8 +59,10 @@ export function createEngine(
         through = 0,
         priorViews: readonly ViewRecord[] = [],
     ) {
+        check(!closing, 'Runtime closed', 'CANCELLED')
         reg.capacity(p)
         const init = await hooks.prepare(validate(assignmentSchema, input, 'assignment'), workspace, p)
+        check(!closing, 'Runtime closed', 'CANCELLED')
         if (p) {
             p.controller.signal.throwIfAborted()
             reg.capacity(p)
@@ -79,7 +82,9 @@ export function createEngine(
         if (s.stopping) {
             return s.stopping
         }
-        reg.transition(s, 'cancelling')
+        if (!fault) {
+            reg.transition(s, 'cancelling')
+        }
         s.controller.abort()
         wake(s)
         s.stopping = Promise.all([s.job, ...stopChildren(s)]).then(async () => {
@@ -134,6 +139,16 @@ export function createEngine(
         }
     }
     return {
+        /** Stop accepting work and await every kernel tree, including outstanding retirements. */
+        close() {
+            closing ??= Promise.all(
+                reg
+                    .family()
+                    .filter((s) => !s.task.parent_tid)
+                    .map((s) => stop(s)),
+            ).then(() => undefined)
+            return closing
+        },
         workers: scheduler.workers,
         spawn,
         stop,

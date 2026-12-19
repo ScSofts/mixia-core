@@ -20,6 +20,9 @@ async function decide({ messages }) {
         process.send('invalid reply')
         return new Promise(() => undefined)
     }
+    if (prompt === 'invalid-model') {
+        return { content: 42 }
+    }
     if (prompt === 'crash') {
         process.exit(17)
     }

@@ -53,7 +53,9 @@ export interface AssignmentIdentity {
 
 /**
  * Start a private agent for an assignment. Report unexpected exit even between
- * turns. close must be idempotent and resolve only after execution has stopped.
+ * turns. close must be idempotent and settle only after execution has stopped,
+ * even when reporting a cleanup failure. A rejection fails the owning task
+ * unless it is already stopping. The pool can then safely reuse the slot.
  */
 export type AgentFactory = (
     identity: AssignmentIdentity,

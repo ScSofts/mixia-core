@@ -2,8 +2,28 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import process from 'node:process'
+import { createServer } from '../packages/mixia-cli/dist/startup/server.js'
 import { initializeData, loadConfiguration } from 'mixia-config'
 import { temporaryDirectory } from './fixture.mjs'
+
+test('server rejects an empty selected OpenAI key before starting any task', async (t) => {
+    const path = temporaryDirectory(t)
+    await initializeData(path)
+    const config = await loadConfiguration(path, {})
+    const previous = process.env.OPENAI_API_KEY
+    t.after(() => {
+        if (previous === undefined) {
+            delete process.env.OPENAI_API_KEY
+            return
+        }
+        process.env.OPENAI_API_KEY = previous
+    })
+    process.env.OPENAI_API_KEY = ''
+    await assert.rejects(createServer(config), { code: 'CONFIG' })
+    const runtime = await createServer({ ...config, endpoint: 'https://example.org/chat' })
+    await runtime.close()
+})
 
 test('initialization preserves worker overrides and rejects invalid settings', async (t) => {
     const path = temporaryDirectory(t)

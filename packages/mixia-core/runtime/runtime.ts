@@ -121,6 +121,7 @@ export async function createRuntime(input: Options) {
 
     return {
         start,
+        close: engine.close,
         /** Recompute a live task's context and persist an updated kernel boundary. */
         compact: (tid: string, input?: CompactOptions) => {
             const state = reg.get(tid)

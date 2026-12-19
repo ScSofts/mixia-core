@@ -46,6 +46,7 @@ export function createInference(
             controller: { signal },
         } = s
         check(++task.rounds <= limits.rounds, 'Round limit exceeded', 'LIMIT')
+        budget(s)
         const { execute, release } = await acquire(s)
         try {
             signal.throwIfAborted()

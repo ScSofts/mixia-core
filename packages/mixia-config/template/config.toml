@@ -7,6 +7,9 @@ skills = []
 [limits]
 depth = 8
 concurrency = 8
+workers = 4
+workerIdleMs = 30000
+agentMs = 180000
 perModel = 4
 active = 64
 rounds = 100

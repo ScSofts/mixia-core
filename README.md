@@ -254,6 +254,7 @@ Mixia is engineered for explicit, auditable trust boundaries:
 - **Phase 8 (Persistence, Context Compaction & Recall)**: Checkpoints, session resume/delete, deterministic compaction, persisted tool-result views (`view-*`), and bounded task-scoped recall are implemented.
 - **Phase 9** implements [filesystem write locks](docs/design/access.md#10-file-locking). Planned work includes execution adapters, bidirectional RPC, separate daemon supervision, permission-isolated Bash, Python and Node.js environments, Git worktrees and privileged host tools.
   The [shared worker pool](docs/design/worker-and-container-sharing.md) scales on demand to four workers by default. Inspect it with `worker.pool` and change its maximum with `worker.resize`. Core checks child waits, approvals and write locks for cycles. Docker containers remain planned.
+  Shrinking lets active turns finish and applies the new limit to every subsequent turn. Embedded hosts can call `await runtime.close()` to stop all task trees and drain agents. The CLI validates provider settings at startup and passes proxy and certificate settings to trusted child processes.
 - **Next milestones** include live multi-worker website MVP acceptance, long-session compaction benchmarks and machine-readable client schemas.
 
 See the full roadmap and verification records in [docs/plan.md](docs/plan.md#15-implementation-roadmap).

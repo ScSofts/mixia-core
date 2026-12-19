@@ -34,8 +34,12 @@ export function createDependencies() {
 
     /** Replace one task's pending edges atomically or reject the cycle-closing operation. */
     function wait(owner: string, ids: readonly string[], mode: Wait['mode'], interruptible = false) {
+        if (!ids.length) {
+            /** Empty waits install no edges and leave existing registrations untouched. */
+            return () => undefined
+        }
         const previous = blocked.get(owner)
-        const entry = { ids, mode, interruptible }
+        const entry = { ids: [...new Set(ids)], mode, interruptible }
         blocked.set(owner, entry)
         if (stuck(owner)) {
             blocked.delete(owner)

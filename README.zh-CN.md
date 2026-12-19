@@ -254,6 +254,7 @@ Mixia 致力于提供清晰、可审计的信任边界：
 - **第 8 阶段（持久化、上下文压缩与回溯）**：已实现会话检查点、恢复/删除、确定性压缩、持久化工具结果视图（`view-*`）与受权限校验的私有回溯。
 - **第 9 阶段**已实现[文件系统写锁](docs/design/access.md#10-file-locking)。执行适配器、双向 RPC、独立守护进程、按授权范围隔离的 Bash、Python 和 Node.js 环境、Git 工作树与特权宿主工具仍在规划中。
   [共享 Worker 池](docs/design/worker-and-container-sharing.md)按需扩缩，默认最多 4 个 Worker。使用 `worker.pool` 查看状态，使用 `worker.resize` 调整上限。运行时检查任务等待、权限请求与写锁间的循环依赖。Docker 容器仍在规划中。
+  缩容时允许当前轮次完成，所有后续轮次都受新上限约束。嵌入式宿主可调用 `await runtime.close()` 停止所有任务树并等待代理退出。CLI 启动时校验模型服务配置，并将代理服务器和证书设置传给可信子进程。
 - **后续里程碑**包括真实模型多 Worker 网站 MVP 验证、长会话压缩评估和机器可读的客户端 Schema。
 
 详细阶段状态与验证记录请参阅 [docs/plan.md](docs/plan.md#15-implementation-roadmap)。

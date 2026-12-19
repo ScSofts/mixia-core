@@ -1,5 +1,5 @@
 import type { AgentFactory, AssignmentIdentity, Limits } from '../contracts.js'
-import { check, uuid } from '../common.js'
+import { check, runtimeError, uuid } from '../common.js'
 import type { State } from '../task/state.js'
 
 /** Exclusive access to one agent until its current decision settles. */
@@ -10,6 +10,7 @@ export interface TurnLease {
 
 /** Capacity remains occupied during teardown. Idle agents are reclaimable between turns. */
 interface Lease {
+    state: State
     identity: AssignmentIdentity
     agent: ReturnType<AgentFactory>
     running: boolean
@@ -35,13 +36,18 @@ export function createPool(
         }
         clearTimeout(lease.timer)
         const { tid, slot } = lease.identity
-        lease.closing = lease.agent.close().then(() => {
-            agents.delete(tid)
-            if (slot !== undefined) {
-                workers.delete(slot)
-            }
-            notify()
-        })
+        lease.closing = Promise.resolve()
+            .then(() => lease.agent.close())
+            .catch(() => {
+                fail(lease.state, runtimeError('AGENT_FAILED', 'Agent shutdown failed'))
+            })
+            .finally(() => {
+                agents.delete(tid)
+                if (slot !== undefined) {
+                    workers.delete(slot)
+                }
+                notify()
+            })
         return lease.closing
     }
 
@@ -51,7 +57,7 @@ export function createPool(
         return lease ? retire(lease) : Promise.resolve()
     }
 
-    /** Choose the lowest unoccupied slot within the current target size. */
+    /** Reuse the lowest vacant number even when a higher slot survived a shrink. */
     function freeSlot() {
         let slot = 0
         while (workers.has(slot)) {
@@ -70,12 +76,28 @@ export function createPool(
                 fail(s, error)
             }
         })
-        const lease: Lease = { identity, agent, running: false }
+        const lease: Lease = { state: s, identity, agent, running: false }
         agents.set(tid, lease)
         if (slot !== undefined) {
             workers.set(slot, lease)
         }
         return lease
+    }
+
+    /** Reclaim idle slots in parallel, discounting pending exits and preserving warm queued agents. */
+    function reclaim(demand = 0, queued = new Set<string>()) {
+        const live = [...workers.entries()].filter(([, lease]) => !lease.closing)
+        const excess = live.length + demand - maximum
+        if (excess <= 0) {
+            return
+        }
+        live.filter(([, lease]) => !lease.running)
+            .sort(
+                ([a, first], [b, second]) =>
+                    Number(queued.has(first.identity.tid)) - Number(queued.has(second.identity.tid)) || b - a,
+            )
+            .slice(0, excess)
+            .forEach(([, lease]) => void retire(lease))
     }
 
     /** Allow an idle worker to be reclaimed immediately for a different task. */
@@ -85,34 +107,33 @@ export function createPool(
         if (slot === undefined || lease.closing) {
             return
         }
-        if (slot >= maximum) {
-            void retire(lease)
+        reclaim()
+        if (lease.closing) {
             return
         }
         lease.timer = setTimeout(() => void retire(lease), limits.workerIdleMs)
         lease.timer.unref()
     }
 
-    /** Evict only as much idle capacity as one waiting admission requires. */
-    function makeRoom() {
-        const slots = [...workers.values()]
-        if (slots.some((lease) => lease.closing)) {
-            return
-        }
-        const idle = slots.find((lease) => !lease.running)
-        if (idle) {
-            void retire(idle)
-        }
+    /** Reserve capacity only for waiting tasks without a reusable assignment. */
+    function makeRoom(queued: Set<string>) {
+        const demand = [...queued].filter((tid) => !agents.has(tid)).length
+        reclaim(demand, queued)
+    }
+
+    /** Skip assignments that cannot be reused until the current operation settles. */
+    function available(s: State) {
+        const lease = agents.get(s.task.tid)
+        return !lease?.closing && !lease?.running
     }
 
     /** Reuse an agent only for its original task. A missing lease signals backpressure. */
     function acquire(s: State): TurnLease | undefined {
         let lease = agents.get(s.task.tid)
-        if (lease?.closing || lease?.running) {
+        if (!available(s) || (s.task.parent_tid && status().busy >= maximum)) {
             return
         }
         if (!lease && s.task.parent_tid && workers.size >= maximum) {
-            makeRoom()
             return
         }
         lease ??= start(s, s.task.parent_tid ? freeSlot() : undefined)
@@ -129,11 +150,7 @@ export function createPool(
     function resize(size: number) {
         check(Number.isSafeInteger(size) && size > 0, 'Expected positive worker capacity')
         maximum = size
-        workers.forEach((lease, slot) => {
-            if (slot >= maximum && !lease.running) {
-                void retire(lease)
-            }
-        })
+        reclaim()
         notify()
     }
 
@@ -146,5 +163,5 @@ export function createPool(
         }
     }
 
-    return { acquire, close, resize, status }
+    return { acquire, available, makeRoom, close, resize, status }
 }

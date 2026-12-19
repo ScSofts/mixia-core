@@ -3,6 +3,28 @@ import type { AgentFactory, Executor, Response } from '../contracts.js'
 import { check, runtimeError, uuid } from '../common.js'
 import { decode, encode, reply } from './protocol.js'
 
+const transportKeys = [
+    'SystemRoot',
+    'WINDIR',
+    'NODE_EXTRA_CA_CERTS',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+    'NODE_USE_ENV_PROXY',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'NO_PROXY',
+    'http_proxy',
+    'https_proxy',
+    'no_proxy',
+]
+
+/** Pass only system and network settings to trusted agents, omitting unset keys. */
+function transportEnvironment() {
+    return Object.fromEntries(
+        transportKeys.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]),
+    )
+}
+
 /** Exactly one in-flight turn per private channel. Cleanup removes both deadline and abort hooks. */
 interface Pending {
     turn: string
@@ -26,7 +48,7 @@ export function processAgents(module: URL, settings: unknown, deadlineMs: number
         const child = fork(module, [], {
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
             execArgv: [],
-            env: { SystemRoot: process.env.SystemRoot, NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS },
+            env: transportEnvironment(),
         })
         let pending: Pending | undefined
         let stopped = false
@@ -126,11 +148,15 @@ export function processAgents(module: URL, settings: unknown, deadlineMs: number
                         clearTimeout(timer)
                     },
                 }
-                child.send(data, (error) => {
-                    if (error) {
-                        lost()
-                    }
-                })
+                try {
+                    child.send(data, (error) => {
+                        if (error) {
+                            lost()
+                        }
+                    })
+                } catch {
+                    lost()
+                }
             })
         }
 

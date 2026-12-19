@@ -142,6 +142,11 @@ test(
             },
         })
         const api = await createApi(runtime, 'work')
+        t.after(async () => {
+            gate.resolve()
+            await api.close()
+            await runtime.close()
+        })
         const a = await runtime.start('work', 'a')
         await first.promise
         const b = await runtime.start('work', 'b')
@@ -158,3 +163,32 @@ test(
         assert.equal(runtime.workerPool.status().allocated, 0)
     },
 )
+
+test(
+    'invalid model responses retain their provider code and runtime shutdown drains agents',
+    { timeout: 20000 },
+    async (t) => {
+        const { runtime } = await isolated(t)
+        t.after(runtime.close)
+        const invalid = await runtime.start('work', 'invalid-model')
+        assert.equal((await runtime.wait(invalid)).error_code, 'PROVIDER')
+        const active = await runtime.start('work', 'hang')
+        const shutdown = runtime.close()
+        assert.equal(runtime.close(), shutdown)
+        await shutdown
+        assert.equal((await runtime.wait(active)).status, 'cancelled')
+        await assert.rejects(runtime.start('work', '0'), { code: 'CANCELLED' })
+    },
+)
+
+test('a missing agent module fails the task and permits shutdown', { timeout: 15000 }, async (t) => {
+    const runtime = await createRuntime({
+        directory: temporaryDirectory(t),
+        agentFactory: processAgents(new URL('./fixtures/missing-agent.mjs', import.meta.url), {}, 10000),
+    })
+    t.after(runtime.close)
+    await runtime.storage.create('work')
+    const id = await runtime.start('work', '0')
+    assert.equal((await runtime.wait(id)).error_code, 'AGENT_EXIT')
+    await runtime.close()
+})

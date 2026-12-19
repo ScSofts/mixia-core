@@ -34,6 +34,14 @@ Local coordinator (mixia-core + mixia-cli)
 - Trusted hosts can supply `agentFactory: processAgents(module, settings, ms)`.
   The entry module calls `serveAgent` with a trusted model factory. Existing
   embedded executor and provider callbacks run in their host process.
+  Call `await runtime.close()` to reject new starts, cancel all kernel trees
+  and wait for agent shutdown. Repeated calls share the same shutdown promise.
+  Custom agents must stop execution before their close promise settles, even
+  on cleanup errors. A failed close releases capacity and fails the live owner.
+- The CLI validates serializable provider settings before accepting tasks.
+  Trusted agents inherit Windows system paths, `NODE_EXTRA_CA_CERTS`,
+  `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_USE_ENV_PROXY` and upper- or lowercase
+  `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. Proxy URLs may carry credentials.
 - Forking isolates ordinary child crashes and event-loop hangs. It does not
   sandbox hostile code or protect against coordinator faults, failing native
   code in a trusted host pack, machine-wide memory pressure or host shutdown.
@@ -46,11 +54,16 @@ per-model inference capacity. A worker also needs a free slot. A saturated
 model does not block eligible work on other models. The `active` limit bounds
 logical tasks per family separately. Kernels use dedicated processes outside
 the worker cap and still consume inference capacity.
+Worker admissions rotate independently across eligible families so a kernel
+turn during process shutdown cannot take its family's place in the worker queue.
 
 The pool starts empty, grows on demand up to `limits.workers` and retires idle
 assignments after `workerIdleMs`. Use [worker.pool and worker.resize](../api.md)
 to inspect or change the live maximum. Shrinking drains excess busy slots at
-turn boundaries. Reassignment waits for the old process to close before starting
+turn boundaries regardless of slot number. New turns, including warm reuses,
+wait until the busy count drops below the new maximum. Idle agents can retire
+in parallel for queued turns within the global and per-model limits.
+Reassignment waits for the old process to close before starting
 a fresh one. Core ignores late exit notifications from retired assignments.
 
 A worker releases its turn before any syscall. An idle process can stay warm
