@@ -21,11 +21,11 @@ function connectWs(url, headers = {}) {
         const messages = []
         const waiters = []
 
-        /** Resolve any waiter whose predicate matches the newly received message. */
+        /** Resolve any waiter whose predicate accepts the newly received message. */
         function ingest(raw) {
             const parsed = JSON.parse(raw.toString('utf8'))
             messages.push(parsed)
-            const idx = waiters.findIndex((entry) => entry.match(parsed))
+            const idx = waiters.findIndex((entry) => entry.predicate(parsed))
             if (idx >= 0) {
                 waiters.splice(idx, 1)[0].resolve(parsed)
             }
@@ -38,13 +38,13 @@ function connectWs(url, headers = {}) {
                 messages,
                 /** Send one JSON-RPC 2.0 payload object. */
                 send: (payload) => ws.send(JSON.stringify(payload)),
-                /** Wait for the first existing or future message matching predicate. */
-                next: (match) => {
-                    const existing = messages.find(match)
+                /** Wait for the first existing or future message accepted by predicate. */
+                next: (predicate) => {
+                    const existing = messages.find(predicate)
                     if (existing) {
                         return Promise.resolve(existing)
                     }
-                    return new Promise((res) => waiters.push({ match, resolve: res }))
+                    return new Promise((res) => waiters.push({ predicate, resolve: res }))
                 },
                 /** Close the WebSocket connection cleanly. */
                 close: () =>
