@@ -11,16 +11,16 @@
 
 ## Quick Start
 
-```powershell
-$DATA_DIR = Join-Path $PWD ".mixia"
-node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
-node packages/apps/mixia-daemon/bin.js --path $DATA_DIR
+```bash
+DATA_DIR="$PWD/.mixia"
+node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
+node packages/apps/mixia-daemon/bin.js --path "$DATA_DIR"
 ```
 
 Flags:
 
 ```text
-mixia-daemon [--init] [--path $DATA_DIR] [--host 127.0.0.1] [--port 4789] [--allow-remote] [--workspace default] [--core-entry path]
+mixia-daemon [--init] [--path "$DATA_DIR"] [--host 127.0.0.1] [--port 4789] [--allow-remote] [--workspace default] [--core-entry path]
 ```
 
 Startup diagnostics and the listen URL/token file path go to `stderr`. The bearer token value is never printed to `stdout` or `stderr`.

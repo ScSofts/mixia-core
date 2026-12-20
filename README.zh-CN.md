@@ -149,12 +149,12 @@ yarn build
 
 首次运行通过 `mixia-daemon --init` 初始化 `$DATA_DIR`，写入默认 `config.toml`、`SOUL.md`、`memory.md`、Worker 模板、示例技能、`global` 工作区以及 `$DATA_DIR/daemon/`（`daemon.toml`、`secrets.env`、`auth.token`、`versions.json`）；重复执行会保留已有修改：
 
-```powershell
-$DATA_DIR = Join-Path $PWD ".mixia"
-node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
+```bash
+DATA_DIR="$PWD/.mixia"
+node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
 ```
 
-> 若已将工作区可执行文件加入 `PATH`，可直接运行 `mixia-daemon --init --path $DATA_DIR`、`mixia-daemon --path $DATA_DIR`，或使用 `mixia --path $DATA_DIR website` 直接启动无头 stdio 核心服务端。
+> 若已将工作区可执行文件加入 `PATH`，可直接运行 `mixia-daemon --init --path "$DATA_DIR"`、`mixia-daemon --path "$DATA_DIR"`，或使用 `mixia --path "$DATA_DIR" website` 直接启动无头 stdio 核心服务端。
 
 守护进程重启后，已忽略或已成功恢复的中断会话不会再次出现在恢复列表中。原始检查点仍会保留。详见[会话恢复](docs/daemon.md#recovery-across-restarts)。
 
@@ -162,26 +162,26 @@ node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
 
 将模型密钥写入 `$DATA_DIR/daemon/secrets.env`（如 `OPENAI_API_KEY=...` 或 `MIXIA_CHAT_ENDPOINT=...` / `MIXIA_CHAT_KEY=...`），然后启动 `mixia-daemon`：
 
-```powershell
-node packages/apps/mixia-daemon/bin.js --path $DATA_DIR
+```bash
+node packages/apps/mixia-daemon/bin.js --path "$DATA_DIR"
 ```
 
 或者无需守护进程，直接运行无头 stdio 核心服务：
 
 **OpenAI Responses API：**
 
-```powershell
-$env:OPENAI_API_KEY = "<your-api-key>"
-node packages/apps/mixia-cli/bin.js --path $DATA_DIR website
+```bash
+export OPENAI_API_KEY='<your-api-key>'
+node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 ```
 
 **OpenAI 兼容 Chat Completions 接口：**
 
-```powershell
-$env:MIXIA_CHAT_ENDPOINT = "https://your-provider.example/v1/chat/completions"
-$env:MIXIA_MODEL = "your-model-name"
-$env:MIXIA_CHAT_KEY = "<optional-api-key>"
-node packages/apps/mixia-cli/bin.js --path $DATA_DIR website
+```bash
+export MIXIA_CHAT_ENDPOINT='https://your-provider.example/v1/chat/completions'
+export MIXIA_MODEL='your-model-name'
+export MIXIA_CHAT_KEY='<optional-api-key>'
+node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 ```
 
 可选设置 `MIXIA_INPUT_PRICE` 与 `MIXIA_OUTPUT_PRICE`（每百万 Token 单价）以启用费用统计与预算限制。`OPENAI_API_KEY` 绝不会被转发给 `MIXIA_CHAT_ENDPOINT`。完整配置与守护进程网关说明见 [docs/configuration.md](docs/configuration.md) 与 [docs/daemon.md](docs/daemon.md)。

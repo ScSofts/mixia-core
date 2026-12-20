@@ -149,12 +149,12 @@ yarn build
 
 Initialize `$DATA_DIR` once via `mixia-daemon --init` to install the default `config.toml`, `SOUL.md`, `memory.md`, worker templates, starter skill, `global` workspace, and `$DATA_DIR/daemon/` (`daemon.toml`, `secrets.env`, `auth.token`, `versions.json`). Existing files are preserved if re-run.
 
-```powershell
-$DATA_DIR = Join-Path $PWD ".mixia"
-node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
+```bash
+DATA_DIR="$PWD/.mixia"
+node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
 ```
 
-> With workspace bins linked on `PATH`, you can run `mixia-daemon --init --path $DATA_DIR`, `mixia-daemon --path $DATA_DIR`, or run the headless stdio server directly via `mixia --path $DATA_DIR website`.
+> With workspace bins linked on `PATH`, you can run `mixia-daemon --init --path "$DATA_DIR"`, `mixia-daemon --path "$DATA_DIR"`, or run the headless stdio server directly via `mixia --path "$DATA_DIR" website`.
 
 The daemon remembers dismissed and successfully resumed interruptions across restarts. The original checkpoint remains available. See [session recovery](docs/daemon.md#recovery-across-restarts).
 
@@ -162,26 +162,26 @@ The daemon remembers dismissed and successfully resumed interruptions across res
 
 Store provider keys in `$DATA_DIR/daemon/secrets.env` (e.g., `OPENAI_API_KEY=...` or `MIXIA_CHAT_ENDPOINT=...` / `MIXIA_CHAT_KEY=...`) and start `mixia-daemon`:
 
-```powershell
-node packages/apps/mixia-daemon/bin.js --path $DATA_DIR
+```bash
+node packages/apps/mixia-daemon/bin.js --path "$DATA_DIR"
 ```
 
 Or run the headless stdio core server directly without the daemon:
 
 **OpenAI Responses API:**
 
-```powershell
-$env:OPENAI_API_KEY = "<your-api-key>"
-node packages/apps/mixia-cli/bin.js --path $DATA_DIR website
+```bash
+export OPENAI_API_KEY='<your-api-key>'
+node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 ```
 
 **OpenAI-compatible Chat Completions endpoint:**
 
-```powershell
-$env:MIXIA_CHAT_ENDPOINT = "https://your-provider.example/v1/chat/completions"
-$env:MIXIA_MODEL = "your-model-name"
-$env:MIXIA_CHAT_KEY = "<optional-api-key>"
-node packages/apps/mixia-cli/bin.js --path $DATA_DIR website
+```bash
+export MIXIA_CHAT_ENDPOINT='https://your-provider.example/v1/chat/completions'
+export MIXIA_MODEL='your-model-name'
+export MIXIA_CHAT_KEY='<optional-api-key>'
+node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 ```
 
 Optional pricing variables `MIXIA_INPUT_PRICE` and `MIXIA_OUTPUT_PRICE` (currency units per million tokens) enable runtime cost tracking and budget enforcement. The OpenAI key is never forwarded to `MIXIA_CHAT_ENDPOINT`. See [docs/configuration.md](docs/configuration.md) and [docs/daemon.md](docs/daemon.md) for all TOML settings, secrets handling, worker presets, and gateway endpoints.

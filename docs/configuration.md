@@ -4,22 +4,22 @@ Build the Yarn workspaces before using the local `mixia-daemon` or `mixia` comma
 In a checkout, `node packages/apps/mixia-daemon/bin.js` runs the daemon and
 `node packages/apps/mixia-cli/bin.js` runs the headless core server directly.
 
-```powershell
-$DATA_DIR = Join-Path $PWD ".mixia"
-node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
-node packages/apps/mixia-daemon/bin.js --path $DATA_DIR
+```bash
+DATA_DIR="$PWD/.mixia"
+node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
+node packages/apps/mixia-daemon/bin.js --path "$DATA_DIR"
 ```
 
 To run the headless stdio core server directly without the daemon:
 
-```powershell
-node packages/apps/mixia-cli/bin.js --path $DATA_DIR
+```bash
+node packages/apps/mixia-cli/bin.js --path "$DATA_DIR"
 ```
 
 `--path` (or `-p`) selects a directory. Relative paths resolve from the current
 working directory. When omitted, Mixia uses `MIXIA_HOME` and then `.mixia`.
 An optional positional workspace overrides the startup workspace for `mixia-cli`, for
-example `node packages/apps/mixia-cli/bin.js --path $DATA_DIR website`.
+example `node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website`.
 
 Initialization belongs to `mixia-daemon --init`. It installs
 [the bundled template](../packages/apps/mixia-daemon/template) together with
