@@ -12,17 +12,27 @@ import {
 } from '../schema.js'
 import { check } from '../common.js'
 import { defaults } from '../contracts.js'
-import type { AgentFactory, Executor, Limits, Model, Skill, WorkerPreset, Args } from '../contracts.js'
+import type {
+    AgentFactory,
+    Executor,
+    Limits,
+    Model,
+    ProcessAgentsConfig,
+    Skill,
+    WorkerPreset,
+    Args,
+} from '../contracts.js'
 
 /**
  * Configures a host runtime and the storage root it controls.
- * An agent factory takes precedence and isolates each admitted assignment.
- * An explicit embedded executor handles rounds. Otherwise the model map selects a
- * provider with a default fallback. Persistence writes plaintext journals.
+ * Process agents run separate kernel and reusable worker child processes with their own loops.
+ * An explicit agent factory or embedded executor handles rounds in-process for host embedding.
+ * Otherwise the model map selects a provider with a default fallback. Persistence writes plaintext journals.
  * The optional token counter receives a model name and serialized text.
  */
 export interface Options {
     directory: string
+    processAgents?: ProcessAgentsConfig
     agentFactory?: AgentFactory
     executor?: Executor
     model?: string
@@ -45,8 +55,15 @@ const hostLimits = limitsSchema.extend({
     tokens: limitsSchema.shape.tokens.or(z.literal(Infinity)),
     cost: limitsSchema.shape.cost.or(z.literal(Infinity)),
 })
+const processAgentsSchema = z.strictObject({
+    kernel: z.instanceof(URL),
+    worker: z.instanceof(URL),
+    settings: z.unknown(),
+    deadlineMs: z.int().positive().max(2147483647),
+})
 const runtimeOptions = z.object({
     directory: nonempty,
+    processAgents: processAgentsSchema.optional(),
     agentFactory: callable<AgentFactory>().optional(),
     executor: callable<Executor>().optional(),
     model: nonempty.optional(),

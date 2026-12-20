@@ -6,8 +6,8 @@
   "bin": {
     "mixia": "./bin.js"
   },
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/host.js",
+  "types": "./dist/host.d.ts",
   "dependencies": {
     "zod": "^4.1.0",
     "mixia-config": "0.1.0",

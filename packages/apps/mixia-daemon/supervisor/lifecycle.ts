@@ -62,9 +62,7 @@ export async function reconcileStartedCore(params: {
         knownActiveKernels: params.recovery.activeKernelIds(),
         /** Query persisted sessions from the newly started core instance. */
         listSessions: async () =>
-            parseSessions(
-                await params.proc.peer.call('session.list', {}, { timeoutMs: params.startupTimeoutMs }),
-            ),
+            parseSessions(await params.proc.call('session.list', {}, { timeoutMs: params.startupTimeoutMs })),
     })
     const added = results.flatMap((entry) => entry.interrupted)
     added.forEach((session) => params.emit({ type: 'session_interrupted', session, reason: params.reason }))
@@ -132,6 +130,7 @@ export function buildSupervisorStatus(params: {
 }): SupervisorStatus {
     return {
         state: params.state,
+        mode: params.current?.mode ?? null,
         active_version: params.activeVersion,
         running_version: params.current?.versionId ?? null,
         core_pid: params.current?.pid ?? null,
@@ -143,5 +142,6 @@ export function buildSupervisorStatus(params: {
         crashes_in_window: params.metrics.crashesInWindow,
         circuit_open: params.metrics.tripped,
         recoverable_sessions: params.recoverableSessions,
+        processes: params.current?.processes?.() ?? null,
     }
 }

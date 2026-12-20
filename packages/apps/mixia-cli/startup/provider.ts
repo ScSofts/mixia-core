@@ -1,11 +1,11 @@
-import { serveAgent, validate } from 'mixia-core'
+import { validate } from 'mixia-core'
 import { providerSchema } from 'mixia-config'
 import { chatCompletions, openAI } from 'mixia-openai'
 
 const adapters = { 'openai-responses': openAI, 'chat-completions': chatCompletions }
 
-/** Initialize one isolated agent with the credential for its selected endpoint only. */
-serveAgent((value) => {
+/** Validate serializable provider settings and construct one isolated model adapter. */
+export function createProviderModel(value: unknown) {
     const { adapter, api_key, ...options } = validate(providerSchema, value, 'provider', 'CONFIG')
     return adapters[adapter]({ ...options, apiKey: api_key })
-})
+}

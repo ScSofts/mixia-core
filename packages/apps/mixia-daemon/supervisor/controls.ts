@@ -103,7 +103,7 @@ export function createSupervisorControls(deps: ControlDependencies) {
         if (!proc || state !== 'ready') {
             throw rpcError('CORE_UNAVAILABLE', `Core is currently ${state}`, -32000)
         }
-        const result = await proc.peer.call<T>(method, params, callOptions)
+        const result = await proc.call<T>(method, params, callOptions)
         await recordCoreCallEffects(method, params, result, deps.recovery)
         return result
     }

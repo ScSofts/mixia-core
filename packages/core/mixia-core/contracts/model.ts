@@ -39,6 +39,9 @@ export interface Response {
 /** Resolve a provider-neutral request to a response or reject on provider failure. */
 export type Model = (input: Inference) => Promise<Response>
 
+/** Identifies whether an isolated child process runs a dedicated kernel or pooled worker. */
+export type AgentRole = 'kernel' | 'worker'
+
 /**
  * One exclusive agent assignment. The task ID and kernel owner are immutable.
  * A worker slot can have many successive assignments, each with its own identity.
@@ -49,6 +52,53 @@ export interface AssignmentIdentity {
     kernel_tid: string
     assignment: string
     slot?: number
+}
+
+/**
+ * Operational snapshot of one dedicated kernel process managed directly by the runtime.
+ * Exposes only non-sensitive process and task metadata.
+ */
+export interface KernelProcessInfo {
+    tid: string
+    workspace_id: string
+    pid: number | null
+    status: string
+}
+
+/**
+ * Operational snapshot of one pooled worker process slot managed directly by the runtime.
+ * Idle slots carry tid: null and are ready to receive a new task assignment.
+ */
+export interface WorkerProcessInfo {
+    slot: number
+    pid: number | null
+    busy: boolean
+    tid: string | null
+}
+
+/** Aggregate capacity counts for the shared worker pool. */
+export interface WorkerPoolStatus {
+    maximum: number
+    allocated: number
+    busy: number
+}
+
+/** Live inventory of kernel processes, reusable worker processes and pool capacity. */
+export interface ProcessInventory {
+    kernels: KernelProcessInfo[]
+    workers: WorkerProcessInfo[]
+    pool: WorkerPoolStatus
+}
+
+/**
+ * Configures separate kernel and reusable worker Node.js entry modules for process-owned loops.
+ * Settings must be JSON serializable and travel once via IPC on child initialization.
+ */
+export interface ProcessAgentsConfig {
+    kernel: URL
+    worker: URL
+    settings: unknown
+    deadlineMs: number
 }
 
 /**

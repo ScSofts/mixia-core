@@ -4,20 +4,33 @@ import { filesystem, verification } from 'mixia-fs'
 import { sharing } from 'mixia-share'
 import { globalSettings } from 'mixia-config'
 
+/** Default compiled kernel process entry point for isolated kernel agent loops. */
+export const kernelEntry = new URL('./kernel.js', import.meta.url)
+
+/** Default compiled worker process entry point for reusable pooled worker loops. */
+export const workerEntry = new URL('./worker.js', import.meta.url)
+
+/** Optional overrides for kernel and worker entry modules when embedding the server runtime. */
+export interface ServerOptions {
+    kernel?: URL
+    worker?: URL
+}
+
 /** Construct the configured runtime, adopt existing workspaces and register trusted packs. */
-export async function createServer(config: Configuration) {
-    const agentFactory = processAgents(
-        new URL('./agent.js', import.meta.url),
-        config.provider,
-        config.limits.agentMs ?? defaults.agentMs,
-    )
+export async function createServer(config: Configuration, options: ServerOptions = {}) {
+    const agents = processAgents({
+        kernel: options.kernel ?? kernelEntry,
+        worker: options.worker ?? workerEntry,
+        settings: config.provider,
+        deadlineMs: config.limits.agentMs ?? defaults.agentMs,
+    })
     const runtime = await createRuntime({
         directory: config.paths.workspaces,
         persist: config.persist,
         context: config.context,
         historyDirectory: config.paths.history,
         model: config.model,
-        agentFactory,
+        processAgents: agents,
         kernel: config.kernel,
         workspaceModel: config.workspaceModel,
         workers: config.workers,

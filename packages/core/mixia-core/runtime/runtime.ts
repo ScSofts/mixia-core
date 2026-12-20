@@ -49,9 +49,8 @@ export async function createRuntime(input: Options) {
     const reg = createRegistry(limits, (event) => publish(event), archive, viewPolicy.max_store_bytes)
     const { tree, session, publish, checkpoint } = createSessions(reg, archive, events.publish)
     catalog.register(maintenance())
-    const { prepare, infer, compatible, listWorkers, manual } = createAgents(options, catalog, storage, () =>
-        access.requests(),
-    )
+    const { prepare, infer, compatible, listWorkers, manual, initTemplate, authority, assignMessage } =
+        createAgents(options, catalog, storage, () => access.requests())
 
     /** Forget an inactive kernel family after persistent deletion succeeds. */
     function removeHistory(id: string) {
@@ -93,9 +92,25 @@ export async function createRuntime(input: Options) {
             call: createViewCalls(options, storage, createContextCalls(options, manual, call)),
             /** Release every lock owned by a finishing task. */
             release: (s) => storage.locks.release(s.task.tid),
+            ...(options.processAgents
+                ? {
+                      process: {
+                          config: options.processAgents,
+                          init: initTemplate,
+                          buildAuthority: authority,
+                          buildAssign: assignMessage,
+                      },
+                  }
+                : {}),
         },
         viewPolicy,
     )
+
+    /** Push fresh ability permissions to every active child process in the updated kernel tree. */
+    function notifyTreeAuthority(tid: string) {
+        const target = reg.get(tid)
+        reg.family(target.task.kernel_tid).forEach((member) => engine.notifyAuthority(member.task.tid))
+    }
 
     /** Await workspace settings and start a fresh kernel, resolving to its ID. Restored history conveys no grants. */
     async function start(
@@ -125,6 +140,15 @@ export async function createRuntime(input: Options) {
         /** Recompute a live task's context and persist an updated kernel boundary. */
         compact: (tid: string, input?: CompactOptions) => {
             const state = reg.get(tid)
+            const live = engine.compactLive(tid, input ?? {})
+            if (live) {
+                return live.then((result) => {
+                    if (!state.task.parent_tid) {
+                        checkpoint(tid)
+                    }
+                    return result
+                })
+            }
             const result = manual(state, input)
             if (!state.task.parent_tid) {
                 checkpoint(tid)
@@ -134,6 +158,7 @@ export async function createRuntime(input: Options) {
         removeHistory,
         listWorkers,
         workerPool: engine.workers,
+        processes: engine.processes,
         tree,
         session,
         storage,
@@ -143,13 +168,25 @@ export async function createRuntime(input: Options) {
         wait: engine.wait,
         /** Abort a task and wait for descendant cleanup. */
         cancel: (id: string) => engine.stop(reg.get(id)),
-        /** Propagate missing authority along the validated parent path. */
-        grant: (id: string, grants: string[]) => access.change(reg.get(id), grants, true),
-        /** Remove grants from the entire subtree and interrupt affected operations. */
-        revoke: (id: string, grants: string[]) => access.change(reg.get(id), grants, false),
+        /** Propagate missing authority along the validated parent path and push to live agents. */
+        grant: (id: string, grants: string[]) => {
+            access.change(reg.get(id), grants, true)
+            notifyTreeAuthority(id)
+        },
+        /** Remove grants from the entire subtree, interrupt affected ops and push to live agents. */
+        revoke: (id: string, grants: string[]) => {
+            access.change(reg.get(id), grants, false)
+            notifyTreeAuthority(id)
+        },
         requests: access.requests,
-        /** Resolve a pending permission request with a validated boolean. */
-        decide: (id: string, approve: boolean) => access.decide(id, approve),
+        /** Resolve a pending permission request with a validated boolean and push to live agents. */
+        decide: (id: string, approve: boolean) => {
+            const target = access.requests().find((req) => req.id === id)
+            access.decide(id, approve)
+            if (target) {
+                notifyTreeAuthority(target.tid)
+            }
+        },
     }
 }
 

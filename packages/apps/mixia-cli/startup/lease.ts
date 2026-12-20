@@ -31,11 +31,23 @@ export async function acquireHome(directory: string) {
     }
 
     /** The synchronous exit hook is the last resort when Node cannot await cleanup. */
-    const onExit = () => unlinkSync(path)
+    const onExit = () => {
+        try {
+            unlinkSync(path)
+        } catch {
+            // Ignore already-removed lease files during process exit.
+        }
+    }
     process.once('exit', onExit)
     /** Release the marker during ordinary asynchronous shutdown. */
-    return () => {
+    return async () => {
         process.off('exit', onExit)
-        return unlink(path)
+        try {
+            await unlink(path)
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                throw error
+            }
+        }
     }
 }

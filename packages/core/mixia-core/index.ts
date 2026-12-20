@@ -1,9 +1,13 @@
 /** Expose the host and extension type contracts. */
 export * from './contracts.js'
-/** Launch isolated kernel and worker assignments over private Node IPC. */
+/** Configure separate kernel and reusable worker child processes over private Node IPC. */
 export { processAgents } from './process/supervisor.js'
-/** Bind a trusted model factory inside an isolated agent entry point. */
-export { serveAgent } from './process/agent.js'
+/** Run a dedicated kernel agent process with its own loop and conversation state. */
+export { serveKernel } from './process/kernel.js'
+/** Run a reusable pooled worker process with its own loop and replaceable context. */
+export { serveWorker } from './process/worker.js'
+/** Expose the model factory contract accepted by serveKernel and serveWorker. */
+export type { ModelFactory } from './process/agent.js'
 /** Expose common validators, identifiers and errors. */
 export * from './common.js'
 /** Expose operational event subscriptions. */

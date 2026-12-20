@@ -32,7 +32,7 @@ interface BatchItem {
 }
 
 /** Route each action to task lifecycle operations or the injected syscall handler. */
-export function createDispatcher(
+export function createActionRunner(
     reg: Registry,
     sys: TaskCalls,
     call: Call,
@@ -120,24 +120,48 @@ export function createDispatcher(
         return { results }
     }
 
+    /** Execute one single or batched syscall and return its view-limited result and grants. */
+    async function executeAction(s: State, callId: string, name: string, rawArgs: Args) {
+        s.controller.signal.throwIfAborted()
+        delete s.resultGrants
+        const batch = name === 'batch' || name === 'call-batch'
+        if (!batch) {
+            const outcome = await invoke(s, callId, name, rawArgs)
+            return { bounded: outcome.bounded, grants: outcome.grants }
+        }
+        const raw = await executeBatch(
+            s,
+            parseCall(name, rawArgs, !!s.task.parent_tid),
+            name === 'call-batch',
+        )
+        const grants = s.resultGrants ?? []
+        const bounded = limitToolResult(s.views, callId, name, grants, raw, viewPolicy)
+        return { bounded, grants }
+    }
+
+    return { executeAction }
+}
+
+/** Exposes single-action execution for both embedded dispatch and process-owned agent loops. */
+export type ActionRunner = ReturnType<typeof createActionRunner>
+
+/** Route each action to task lifecycle operations or the injected syscall handler. */
+export function createDispatcher(
+    reg: Registry,
+    sys: TaskCalls,
+    call: Call,
+    viewPolicy: ViewPolicy = viewDefaults,
+) {
+    const { executeAction } = createActionRunner(reg, sys, call, viewPolicy)
+
     /** Record one successful result or failure and signal whether execution can continue. */
     async function run(s: State, parent: Message, action: Action) {
         const { signal } = s.controller
-        const { name } = action
-        const batch = name === 'batch' || name === 'call-batch'
         signal.throwIfAborted()
         delete s.resultGrants
         try {
-            const raw = batch
-                ? await executeBatch(
-                      s,
-                      parseCall(name, action.arguments, !!s.task.parent_tid),
-                      name === 'call-batch',
-                  )
-                : (await invoke(s, action.call_id, name, action.arguments)).bounded
-            const bounded = batch
-                ? limitToolResult(s.views, action.call_id, name, s.resultGrants ?? [], raw, viewPolicy)
-                : raw
+            const { bounded, grants } = await executeAction(s, action.call_id, action.name, action.arguments)
+            s.resultGrants = grants
             recordResult(s, parent, action, bounded)
         } catch (error) {
             signal.throwIfAborted()

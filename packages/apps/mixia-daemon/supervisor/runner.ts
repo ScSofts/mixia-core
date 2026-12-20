@@ -1,6 +1,8 @@
 import type { SupervisorConfig } from '../config/schema.js'
+import { defaultCoreEntry } from '../init/home.js'
 import { buildCoreEnvironment } from '../security/environment.js'
 import type { CoreVersionTarget } from '../versions/registry.js'
+import { launchDirectCore } from './direct.js'
 import type { DaemonEvent, SupervisorState } from './events.js'
 import { createHeartbeatMonitor, type HeartbeatMonitor, type HeartbeatSnapshot } from './heartbeat.js'
 import { reconcileStartedCore } from './lifecycle.js'
@@ -28,7 +30,7 @@ export function startCoreHeartbeat(params: {
     return monitor
 }
 
-/** Parameters required to spawn, verify and reconcile one target core process. */
+/** Parameters required to launch, verify and reconcile one direct or external core instance. */
 export interface LaunchParams {
     target: CoreVersionTarget
     reason: ReconcileReason
@@ -36,6 +38,8 @@ export interface LaunchParams {
     dataDir: string
     config: SupervisorConfig
     baseEnv?: NodeJS.ProcessEnv
+    kernelEntry?: URL
+    workerEntry?: URL
     reconcilers: readonly Reconciler[]
     recovery: RecoveryStore
     setState: (state: SupervisorState) => void
@@ -46,7 +50,37 @@ export interface LaunchParams {
     onRecordStderr: (lines: string[]) => void
 }
 
-/** Spawn a target core version, verify rpc.hello and heartbeat, and run pre/post reconcilers. */
+/** Determine whether a target runs mixia-core directly inside daemon instead of spawning mixia-cli. */
+function isDirectTarget(target: CoreVersionTarget): boolean {
+    return target.mode === 'direct' || (!target.mode && target.entry === defaultCoreEntry())
+}
+
+/** Open either the direct in-daemon runtime or an explicitly registered external core target. */
+function openTarget(params: LaunchParams): Promise<ManagedCoreProcess> {
+    if (isDirectTarget(params.target)) {
+        return launchDirectCore({
+            target: params.target,
+            dataDir: params.dataDir,
+            workspace: params.config.workspace,
+            kernelEntry: params.kernelEntry,
+            workerEntry: params.workerEntry,
+            onNotification: params.onNotification,
+        })
+    }
+    const proc = spawnCoreProcess({
+        target: params.target,
+        dataDir: params.dataDir,
+        workspace: params.config.workspace,
+        env: buildCoreEnvironment(params.baseEnv),
+        stderrLimit: params.config.stderr_buffer_lines,
+        onNotification: params.onNotification,
+        /** Forward child exit notifications paired with the exiting process handle. */
+        onExit: (info) => params.onExit(proc, info),
+    })
+    return Promise.resolve(proc)
+}
+
+/** Launch a target core version, verify startup health, and run pre/post reconcilers. */
 export async function launchVerifiedCore(
     params: LaunchParams,
 ): Promise<{ proc: ManagedCoreProcess; heartbeat: HeartbeatSnapshot }> {
@@ -59,16 +93,7 @@ export async function launchVerifiedCore(
         reason: params.reason,
         knownActiveKernels: params.recovery.activeKernelIds(),
     })
-    const proc = spawnCoreProcess({
-        target: params.target,
-        dataDir: params.dataDir,
-        workspace: params.config.workspace,
-        env: buildCoreEnvironment(params.baseEnv),
-        stderrLimit: params.config.stderr_buffer_lines,
-        onNotification: params.onNotification,
-        /** Forward child exit notifications paired with the exiting process handle. */
-        onExit: (info) => params.onExit(proc, info),
-    })
+    const proc = await openTarget(params)
     try {
         const { heartbeat } = await proc.verifyStartup(params.config.startup_timeout_ms)
         params.setState('reconciling')

@@ -123,9 +123,10 @@ export async function initializeHome(
     const tokenFile = join(daemonDir, 'auth.token')
     const versionsFile = join(daemonDir, 'versions.json')
     const entry = resolve(options.coreEntry ?? defaultCoreEntry())
+    const mode = options.coreEntry ? 'external' : 'direct'
 
     await ensureFile(tokenFile, generateToken(32) + '\n')
-    await ensureFile(versionsFile, JSON.stringify(initialRegistry(entry), null, 2) + '\n')
+    await ensureFile(versionsFile, JSON.stringify(initialRegistry(entry, mode), null, 2) + '\n')
     await ensureFile(daemonConfig, toml)
 
     return { root, daemonDir, daemonConfig, tokenFile, versionsFile }

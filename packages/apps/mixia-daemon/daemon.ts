@@ -11,6 +11,8 @@ export interface CreateDaemonOptions extends DaemonConfigOverrides {
     directory: string
     reconcilers?: Reconciler[]
     baseEnv?: NodeJS.ProcessEnv
+    kernelEntry?: URL
+    workerEntry?: URL
 }
 
 /** Complete running or stoppable mixia-daemon instance combining supervisor and HTTP/WS gateway. */
@@ -46,6 +48,8 @@ export async function createDaemon(options: CreateDaemonOptions): Promise<MixiaD
         recovery,
         reconcilers: options.reconcilers,
         baseEnv: options.baseEnv,
+        kernelEntry: options.kernelEntry,
+        workerEntry: options.workerEntry,
         observers: {
             /** Broadcast daemon lifecycle events to subscribed WebSocket clients. */
             onDaemonEvent: (event) => gatewayRef.current?.hub.publishDaemon(event),

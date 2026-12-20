@@ -10,9 +10,13 @@ export { writeJsonAtomic }
 /** Validates a stable core version identifier (e.g. "local", "v0.1.0", "canary-2"). */
 export const versionIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/)
 
-/** Validates one registered mixia-cli launch target in versions.json. */
+/** Identifies whether a version target runs core directly inside daemon or spawns an external process. */
+export type CoreLaunchMode = 'direct' | 'external'
+
+/** Validates one registered core launch target in versions.json. */
 export const coreVersionTargetSchema = z.strictObject({
     id: versionIdSchema,
+    mode: z.enum(['direct', 'external']).optional(),
     command: z.string().trim().min(1),
     entry: z.string().trim().min(1),
     args: z.array(z.string()).default([]),
@@ -78,9 +82,10 @@ async function verifyEntryFile(entryPath: string): Promise<string> {
 }
 
 /** Seed both home initialization and missing registry recovery with the same validated local target. */
-export function initialRegistry(entry: string) {
+export function initialRegistry(entry: string, mode?: CoreLaunchMode) {
     const local = {
         id: 'local',
+        ...(mode ? { mode } : {}),
         command: process.execPath,
         entry,
         label: 'default-local',

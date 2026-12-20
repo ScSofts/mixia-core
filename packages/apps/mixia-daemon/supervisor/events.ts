@@ -1,3 +1,5 @@
+import type { ProcessInventory } from 'mixia-core'
+import type { CoreLaunchMode } from '../versions/registry.js'
 import type { HeartbeatSnapshot } from './heartbeat.js'
 import type { InterruptedSessionRecord } from './recovery.js'
 
@@ -35,6 +37,7 @@ export interface DaemonEvent {
 /** Operational status snapshot returned by daemon.status. */
 export interface SupervisorStatus {
     state: SupervisorState
+    mode: CoreLaunchMode | null
     active_version: string
     running_version: string | null
     core_pid: number | null
@@ -46,6 +49,7 @@ export interface SupervisorStatus {
     crashes_in_window: number
     circuit_open: boolean
     recoverable_sessions: number
+    processes: ProcessInventory | null
 }
 
 /** Reports the outcome of a version switch operation, including automatic rollback status. */

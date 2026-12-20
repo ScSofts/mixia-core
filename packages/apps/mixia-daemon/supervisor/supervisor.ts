@@ -111,6 +111,8 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
             dataDir: options.dataDir,
             config: options.config,
             baseEnv: options.baseEnv,
+            kernelEntry: options.kernelEntry,
+            workerEntry: options.workerEntry,
             reconcilers,
             recovery: options.recovery,
             setState,

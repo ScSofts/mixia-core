@@ -1,12 +1,12 @@
 # Mixia Daemon (`mixia-daemon`)
 
-`mixia-daemon` owns host lifecycle management above `mixia-cli` / `mixia-core`:
+`mixia-daemon` is the direct local management process hosting `mixia-core` and supervising dedicated kernel processes and reusable pooled worker processes:
 
 - **Home initialization (`init`)** generates TOML from validated runtime settings and worker presets, installs editable starter files, and creates the private daemon directory. Repeating initialization preserves existing files.
-- **Process supervision over `mixia-rpc` stdio**: Verifies startup (`rpc.hello` + `server.heartbeat`), monitors periodic heartbeats, detects broken pipes and abrupt exits, restarts with jittered exponential backoff, and opens a circuit breaker (`degraded`) on crash loops.
-- **Graceful drain & safe recovery**: Drains `mixia-cli` via `server.drain` before restart, shutdown, or version switch (escalating `SIGTERM` → `SIGKILL` on deadline). Runs pre-spawn and post-start reconcilers (stale `.cli.pid` cleanup and interrupted-session discovery) and **never replays interrupted side effects automatically**—clients inspect `daemon.recovery.list` and explicitly call `session.resume`.
-- **Core version registry & atomic switching**: Manages registered `mixia-cli` targets in `versions.json` and switches versions via drain-and-swap with automatic rollback if the new target fails startup verification.
-- **Model settings** live in [`$DATA_DIR/config.toml`](configuration.md#model-provider). The core reads its adapter, endpoint and credentials on startup. The daemon forwards only allowlisted system and transport variables.
+- **Direct runtime, kernel & worker process management**: By default (`mode: "direct"`), the daemon embeds `mixia-core` directly without spawning an intermediate `mixia-cli` process, directly managing dedicated `kernel.js` processes and reusable pooled `worker.js` processes whose context and ability permissions are replaced on each task assignment. Explicitly registered external core targets remain supported over `mixia-rpc` stdio.
+- **Graceful drain & safe recovery**: Drains active kernels and shuts down all kernel and idle worker child processes on restart, shutdown, or version switch. Runs pre-spawn and post-start reconcilers (stale `.cli.pid` cleanup and interrupted-session discovery) and **never replays interrupted side effects automatically**—clients inspect `daemon.recovery.list` and explicitly call `session.resume`.
+- **Core version registry & atomic switching**: Tracks the active target (`local` direct runtime by default, plus optional registered external targets) in `versions.json` with automatic rollback on startup failure.
+- **Model settings** live in [`$DATA_DIR/config.toml`](configuration.md#model-provider). The daemon reads configuration on startup or `daemon.restart` and forwards provider settings privately via IPC to kernel and worker processes.
 - **Authenticated multi-client HTTP + WebSocket JSON-RPC 2.0 gateway**: Supports concurrent clients with isolated request ID spaces, bearer authentication, single-use WebSocket tickets, live `runtime.event` and `daemon.event` push fan-out, subscription filtering, and slow-client eviction.
 
 ## Quick Start

@@ -5,7 +5,7 @@ import type { SupervisorObservers, SupervisorStatus, VersionSwitchResult } from 
 import type { Reconciler } from './reconcile.js'
 import type { RecoveryStore } from './recovery.js'
 
-/** Configures the mixia-daemon process supervisor. */
+/** Configures the mixia-daemon direct runtime and process supervisor. */
 export interface SupervisorOptions {
     dataDir: string
     config: SupervisorConfig
@@ -13,6 +13,8 @@ export interface SupervisorOptions {
     recovery: RecoveryStore
     reconcilers?: Reconciler[]
     baseEnv?: NodeJS.ProcessEnv
+    kernelEntry?: URL
+    workerEntry?: URL
     observers?: SupervisorObservers
 }
 

@@ -4,13 +4,15 @@ import { compact } from '../context/compression/compact.js'
 import type { State } from '../task/state.js'
 import { compactOptionsSchema, resolveViewPolicy, validate, type CompactOptions } from '../schema.js'
 import { check } from '../common.js'
-import type { Assignment, WorkerPreset } from '../contracts.js'
+import type { Assignment, Delivery, WorkerPreset } from '../contracts.js'
 import { createWorkerRegistry } from '../agent/presets.js'
 import { context, instructions } from '../context/assemble.js'
 import { kernelSyscalls, taskSyscalls } from '../syscall/registry.js'
 import type { Catalog } from '../ability/catalog.js'
 import type { Access } from '../ability/access.js'
 import type { Storage } from '../workspace/store.js'
+import type { AssignMessage, AuthoritySnapshot } from '../process/protocol.js'
+import type { InitTemplate } from '../process/pool.js'
 import type { Settings } from './options.js'
 import type { Hooks } from './engine.js'
 
@@ -113,11 +115,82 @@ export function createAgents(
         return { messages: [...header, ...view.selected], tools, generation }
     }
 
+    /** Build the static catalog and context policy transmitted once when child processes start. */
+    function initTemplate(): InitTemplate {
+        return {
+            ...(options.context ? { context: options.context } : {}),
+            contextChars: options.limits.contextChars,
+            workers: workers.map((entry) => ({
+                ...entry,
+                skills: [...entry.skills],
+                supported_abilities: [...entry.supported_abilities],
+            })),
+            available: catalog.list(),
+            skills: (options.skills ?? []).map((skill) => ({
+                ...skill,
+                required_abilities: [...skill.required_abilities],
+            })),
+        }
+    }
+
+    /** Build the current live authority, visible tools, todos and pending approvals for one task. */
+    function authority(s: State): AuthoritySnapshot {
+        const preset = s.task.parent_tid ? worker(s.task.preset) : kernel
+        return {
+            abilities: [...s.task.abilities],
+            ability_tools: catalog.visible(s.task.abilities, preset.id),
+            todos: structuredClone(s.todos),
+            pending_permissions: requests()
+                .filter((req) => req.approver === s.task.tid)
+                .map((req) => req.id),
+        }
+    }
+
+    /** Build the complete task assignment payload that seeds a kernel or replaces a worker's context. */
+    function assignMessage(s: State, assignment: string, mailbox: Delivery[]): AssignMessage {
+        const preset = s.task.parent_tid ? worker(s.task.preset) : kernel
+        const role = s.task.parent_tid ? 'worker' : 'kernel'
+        const tools = [...taskSyscalls, ...(s.task.parent_tid ? [] : kernelSyscalls)]
+        return {
+            type: 'assign',
+            assignment,
+            role,
+            task: {
+                tid: s.task.tid,
+                ...(s.task.parent_tid ? { parent_tid: s.task.parent_tid } : {}),
+                kernel_tid: s.task.kernel_tid,
+                workspace_id: s.task.workspace_id,
+                preset: s.task.preset,
+                rounds: s.task.rounds,
+            },
+            model: s.model,
+            generation: { ...options.generation, ...preset.generation },
+            preset: {
+                ...structuredClone(preset),
+                skills: [...preset.skills],
+                supported_abilities: [...preset.supported_abilities],
+            },
+            tools: structuredClone(tools),
+            authority: authority(s),
+            conversation: {
+                messages: s.history.snapshot(),
+                pinned: [...s.history.pinned],
+                through: s.history.state.through,
+                round: s.history.state.round,
+                requested: s.history.state.requested,
+            },
+            mailbox: structuredClone(mailbox),
+        }
+    }
+
     return {
         manual,
         prepare,
         compatible,
         infer,
+        initTemplate,
+        authority,
+        assignMessage,
         /** Return a detached catalog of available worker profiles. */
         listWorkers: () => structuredClone(workers),
     }

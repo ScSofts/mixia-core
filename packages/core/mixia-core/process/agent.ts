@@ -1,68 +1,118 @@
-import type { AssignmentIdentity, Model } from '../contracts.js'
-import { check, isRuntimeError } from '../common.js'
-import { responseSchema, validate } from '../schema.js'
-import { decode, encode, request } from './protocol.js'
+import type { AgentRole, Model } from '../contracts.js'
+import { check, errorText } from '../common.js'
+import { createChildChannel } from './channel.js'
+import { classifyLoopError, runAgentLoop } from './loop.js'
+import type { AssignMessage, InitMessage } from './protocol.js'
+import { createAgentState, type AgentState } from './state.js'
+
+/** Builds one provider model function from validated serializable provider settings. */
+export type ModelFactory = (settings: unknown, role: AgentRole) => Model
 
 /**
- * Run the private decision loop in a forked process. Initialize a trusted model
- * once per assignment. Only the model-facing conversation and available tools
- * cross the channel. All authorization and syscall dispatch remain in core.
+ * Bootstrap one isolated agent process bound to a fixed role ('kernel' or 'worker').
+ * Kernels serve exactly one assignment for their lifetime. Workers are reusable across
+ * tasks, replacing context and ability permissions on each new assignment while idle.
  */
-export function serveAgent(create: (settings: unknown, identity: AssignmentIdentity) => Model) {
+export function serveRole(role: AgentRole, createModel: ModelFactory, reusable: boolean) {
     check(process.send, 'Agent IPC is unavailable')
     const controller = new AbortController()
     let model: Model | undefined
-    let assignment: string | undefined
+    let state: AgentState | undefined
     let busy = false
+    let used = false
 
-    /** Terminate orphaned assignments even when provider sockets are still open. */
-    function stop() {
+    /** Terminate orphaned or protocol-broken processes immediately. */
+    function stop(code = 1) {
         controller.abort()
-        process.exit(1)
+        process.exit(code)
     }
 
-    /** Produce a single decision without forwarding private exceptions or stack traces. */
-    async function decide(value: unknown) {
-        const message = request.parse(decode(value))
-        const { init, input, turn } = message
-        check((init?.identity.assignment ?? assignment) === message.assignment, 'Wrong assignment')
-        check(init ? !model : model, 'Invalid initialization')
-        try {
-            if (init) {
-                assignment = init.identity.assignment
-                model = create(init.settings, init.identity)
-            }
-            check(model, 'Missing model')
-            const response = validate(
-                responseSchema,
-                await model({ ...input, signal: controller.signal }),
-                'model response',
-                'PROVIDER',
-            )
-            return encode({ assignment, turn, outcome: { response } })
-        } catch (error) {
-            const code =
-                isRuntimeError(error) && ['PROVIDER', 'LIMIT'].includes(error.code)
-                    ? error.code
-                    : 'AGENT_FAILED'
-            return encode({ assignment, turn, outcome: { error: code } })
-        }
+    const channel = createChildChannel(
+        (payload) => process.send!(payload),
+        stop,
+        () => state,
+    )
+
+    /** Initialize the trusted model adapter and static catalog once on process startup. */
+    function initialize(message: InitMessage) {
+        check(!model && message.role === role, 'Invalid agent initialization', 'AGENT_PROTOCOL')
+        model = createModel(message.settings, role)
+        state = createAgentState(message)
+        channel.send({ type: 'ready', role })
     }
 
-    /** Reject overlapping turns and terminate on channel or protocol failure. */
-    function receive(value: unknown) {
-        if (busy) {
-            return stop()
-        }
+    /** Run one task assignment loop and clear all private state before returning to idle. */
+    async function runAssignment(assign: AssignMessage) {
+        check(model && state && assign.role === role, 'Invalid assignment', 'AGENT_PROTOCOL')
+        check(reusable || !used, 'Kernel process cannot be reassigned', 'AGENT_PROTOCOL')
+        used = true
         busy = true
-        void decide(value)
-            .then((data) => {
-                busy = false
-                process.send!(data)
+        state.replace(assign)
+        try {
+            const outcome = await runAgentLoop(state, model, channel, controller.signal)
+            const delta = state.takeDelta()
+            state.clear()
+            busy = false
+            if (outcome.outcome === 'parked') {
+                channel.send({
+                    type: 'parked',
+                    assignment: assign.assignment,
+                    delta,
+                    ...(outcome.pending ? { pending: outcome.pending } : {}),
+                })
+                return
+            }
+            channel.send({ type: 'idle', assignment: assign.assignment, delta })
+        } catch (error) {
+            const delta = state.get() ? state.takeDelta() : undefined
+            state.clear()
+            busy = false
+            if (controller.signal.aborted) {
+                return
+            }
+            channel.send({
+                type: 'failed',
+                assignment: assign.assignment,
+                code: classifyLoopError(error),
+                message: errorText(error),
+                ...(delta ? { delta } : {}),
             })
-            .catch(stop)
+        }
     }
 
-    process.once('disconnect', stop)
+    /** Route incoming manager frames to init, assign, or active loop control. */
+    function receive(raw: unknown) {
+        try {
+            const message = channel.parse(raw)
+            if (channel.handleControl(message)) {
+                return
+            }
+            if (message.type === 'init') {
+                initialize(message)
+                return
+            }
+            if (message.type === 'assign') {
+                check(!busy, 'Overlapping assignment on busy process', 'AGENT_PROTOCOL')
+                void runAssignment(message).catch(() => stop(1))
+                return
+            }
+            stop(1)
+        } catch (error) {
+            if (!model) {
+                try {
+                    channel.send({
+                        type: 'failed',
+                        code: classifyLoopError(error),
+                        message: errorText(error),
+                    })
+                } catch {
+                    // Fall through to hard exit when IPC is already broken.
+                }
+            }
+            stop(1)
+        }
+    }
+
+    process.once('disconnect', () => stop(1))
     process.on('message', receive)
 }

@@ -12,7 +12,7 @@ A headless Node.js runtime for coordinating AI agents through system calls.
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Why Mixia](#why-mixia) · [Quick Start](#quick-start) · [How to Use](#how-to-use) · [Architecture](#architecture) · [Documentation](#documentation)
+[Why Mixia](#why-mixia) · [Quick Start](#quick-start) · [How to Use](#how-to-use) · [Architecture](#architecture) · [Documentation](#documentation) · [Development](#development)
 
 </div>
 
@@ -40,7 +40,7 @@ yarn daemon status
 Initialization creates missing files and preserves your edits. When the daemon is ready, both `run --detach` and `status` print a JSON record like this (shortened).
 
 ```json
-{"running":true,"state":"ready","pid":10272,"core_pid":14428,"url":"http://127.0.0.1:4789"}
+{"running":true,"state":"ready","mode":"direct","pid":10272,"core_pid":10272,"url":"http://127.0.0.1:4789"}
 ```
 
 Use the `url` from your own status output to check the gateway.
@@ -102,11 +102,11 @@ The CLI waits for one JSON-RPC request per line. It prints no prompt.
 
 ## Architecture
 
-Clients connect to `mixia-daemon` over HTTP or WebSocket, or directly to `mixia-cli` over stdio. Both use JSON-RPC 2.0.
+Clients connect to `mixia-daemon` over HTTP or WebSocket, or directly to `mixia-cli` over stdio. Both use JSON-RPC 2.0 and host `mixia-core` directly.
 
-- **Daemon** authenticates clients, supervises the core process and tracks interrupted sessions.
-- **Core** schedules tasks, enforces permissions, manages workspaces and keeps private task histories.
-- **Packs and providers** supply file operations, cross-workspace transfers and model access.
+- **Daemon** authenticates clients, hosts `mixia-core` directly, tracks interrupted sessions and manages dedicated kernel processes and reusable pooled worker processes.
+- **Kernel & worker processes** run their own agent loops and manage their own conversation state. Idle worker processes stay warm and have their context and ability permissions replaced when assigned a new task.
+- **Core, packs and providers** enforce permissions, locks and workspaces, supply file and transfer operations, and route model inference.
 
 Keep the data directory private. Session history is stored in plaintext. Mixia enforces permissions on operations routed through the runtime. Other host processes can still access files directly.
 
@@ -121,13 +121,68 @@ Keep the data directory private. Session history is stored in plaintext. Mixia e
 
 ## Development
 
+### Prerequisites and setup
+
+Development uses **Node.js 22.18+** and **Yarn Classic 1.22.x** with strict TypeScript project references across all 9 workspaces.
+
 ```bash
-yarn typecheck
+yarn install --frozen-lockfile
+yarn build
+```
+
+### Workspace layout
+
+| Layer | Packages | Purpose |
+|---|---|---|
+| Core | `packages/core/mixia-core`, `mixia-config`, `mixia-history`, `mixia-rpc` | Runtime orchestration, process-owned kernel/worker loops, TOML configuration, history streams and JSON-RPC 2.0 transport |
+| Packs | `packages/packs/mixia-fs`, `mixia-share` | Trusted filesystem, locking, asset verification and cross-workspace transfer abilities |
+| Providers | `packages/providers/mixia-openai` | OpenAI Responses and Chat Completions model adapters |
+| Apps | `packages/apps/mixia-daemon`, `mixia-cli` | Direct daemon host with HTTP/WebSocket gateway, separate `kernel.ts`/`worker.ts` entries and standalone stdio CLI |
+| Tests & tooling | `tests/`, `tooling/eslint/` | `node:test` integration/unit suites, process fixtures and custom ESLint documentation rule |
+
+### Scripts
+
+| Command | Description |
+|---|---|
+| `yarn build` | Compile all 9 workspaces in dependency order (`tsc -b`) |
+| `yarn typecheck` | Run strict TypeScript project-reference type checking (`tsc -b --pretty false`) |
+| `yarn format` | Auto-fix lint issues (`eslint . --fix --max-warnings 0`) and format with Prettier |
+| `yarn lint` | Run ESLint across all `.ts`, `.js` and `.mjs` files with zero warnings allowed |
+| `yarn format:check` | Verify Prettier formatting without modifying files |
+| `yarn test` | Build all workspaces and run the full `node --test` suite |
+| `yarn daemon <cmd>` | Build and run the daemon CLI (`init`, `run`, `status`, `restart`, `stop`) |
+| `yarn start` | Build and launch the standalone stdio JSON-RPC server (`mixia-cli`) |
+
+To run a single test file after compiling changes:
+
+```bash
+yarn build
+node --test tests/worker-pool.test.mjs
+```
+
+### Coding conventions and verification workflow
+
+Mixia enforces strict architectural and static-analysis rules through [eslint.config.mjs](eslint.config.mjs) and [AGENTS.md](AGENTS.md):
+
+- **Functional modules**: Implement features with functions, composition and typed factories (classes and inheritance are disallowed).
+- **Flat control flow**: Avoid nesting loops or conditionals inside one another; use guard clauses, early returns and named helpers, always with braces.
+- **Small, documented files**: Keep files at or below 300 lines, document every function and export on the preceding line, and add JSDoc to important interfaces and contracts. Inline ESLint suppression comments are disabled.
+- **Runtime boundaries**: Keep `mixia-core` independent of providers, packs and interfaces, and enforce permissions, task ownership, path isolation and cancellation in runtime code rather than prompts.
+
+Recommended workflow for making changes:
+
+1. Run `yarn typecheck` after each implementation step.
+2. Add or update focused tests under `tests/` covering new behavior and failure cases.
+3. Run formatting, static analysis and the full test suite before committing:
+
+```bash
 yarn format
 yarn lint
 yarn format:check
 yarn test
 ```
+
+4. Keep `README.md` and `README.zh-CN.md` synchronized when architecture, commands, packages or configuration change, and validate commit messages with Commitizen (`cz check --message "<message>"`).
 
 ## License
 

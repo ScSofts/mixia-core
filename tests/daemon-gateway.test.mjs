@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import process from 'node:process'
 import { test } from 'node:test'
 import { fileURLToPath, URL } from 'node:url'
 import WebSocket from 'ws'
@@ -9,6 +10,8 @@ import { temporaryDirectory } from './fixture.mjs'
 const { fetch } = globalThis
 
 const fakeCoreEntry = fileURLToPath(new URL('./fixtures/fake-core.mjs', import.meta.url))
+const kernelFixture = new URL('./fixtures/kernel.mjs', import.meta.url)
+const workerFixture = new URL('./fixtures/worker.mjs', import.meta.url)
 
 /** Open an authenticated WebSocket client and return helpers for JSON-RPC frames. */
 function connectWs(url, headers = {}) {
@@ -154,20 +157,26 @@ test('gateway enforces remote-bind safety, bearer auth, single-use WS tickets an
     assert.equal(daemon.supervisor.status().state, 'ready')
 })
 
-test('mixia-daemon supervises the real mixia-cli process end-to-end', async (t) => {
+test('mixia-daemon directly hosts core and manages kernel and reusable worker processes end-to-end', async (t) => {
     const dir = temporaryDirectory(t)
     await initializeHome(dir, { host: '127.0.0.1', port: 0 })
 
-    const daemon = await createDaemon({ directory: dir, port: 0 })
+    const daemon = await createDaemon({
+        directory: dir,
+        port: 0,
+        kernelEntry: kernelFixture,
+        workerEntry: workerFixture,
+    })
     const bound = await daemon.start()
     t.after(() => daemon.close(2_000))
 
+    const headers = {
+        Authorization: `Bearer ${daemon.config.token}`,
+        'Content-Type': 'application/json',
+    }
     const res = await fetch(`${bound.url}/v1/rpc`, {
         method: 'POST',
-        headers: {
-            Authorization: `Bearer ${daemon.config.token}`,
-            'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify([
             { jsonrpc: '2.0', id: 1, method: 'server.heartbeat' },
             { jsonrpc: '2.0', id: 2, method: 'workspace.list' },
@@ -179,5 +188,44 @@ test('mixia-daemon supervises the real mixia-cli process end-to-end', async (t) 
     assert.equal(replies[0].result.status, 'ok')
     assert.deepEqual(replies[1].result, ['default'])
     assert.equal(replies[2].result.state, 'ready')
+    assert.equal(replies[2].result.mode, 'direct')
+    assert.equal(replies[2].result.core_pid, process.pid)
     assert.equal(replies[2].result.running_version, 'local')
+    assert.deepEqual(replies[2].result.processes.kernels, [])
+    assert.deepEqual(replies[2].result.processes.workers, [])
+
+    const startRes = await fetch(`${bound.url}/v1/rpc`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 4,
+            method: 'kernel.start',
+            params: { prompt: 'reuse-check', abilities: ['fs.read.workspace'] },
+        }),
+    })
+    const { result: started } = await startRes.json()
+    const waitRes = await fetch(`${bound.url}/v1/rpc`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 5,
+            method: 'task.wait',
+            params: { tid: started.tid },
+        }),
+    })
+    const { result: outcome } = await waitRes.json()
+    assert.equal(outcome.status, 'accepted')
+    const report = JSON.parse(outcome.deliverable.summary)
+    assert.notEqual(report.kernelPid, process.pid)
+    assert.equal(report.first.pid, report.second.pid)
+    assert.equal(report.second.leakedSecretA, false)
+    assert.equal(report.second.denied, 'DENIED')
+
+    const afterStatus = daemon.supervisor.status()
+    assert.equal(afterStatus.processes.workers.length, 1)
+    assert.equal(afterStatus.processes.workers[0].pid, report.first.pid)
+    assert.equal(afterStatus.processes.workers[0].busy, false)
+    assert.equal(afterStatus.processes.workers[0].tid, null)
 })

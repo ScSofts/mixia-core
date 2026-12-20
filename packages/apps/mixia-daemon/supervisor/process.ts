@@ -1,8 +1,9 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import type { Readable, Writable } from 'node:stream'
 import { z } from 'zod'
-import { createRpcPeer, rpcError, type RpcCapabilities, type RpcPeer } from 'mixia-rpc'
-import type { CoreVersionTarget } from '../versions/registry.js'
+import { createRpcPeer, rpcError, type RpcCallOptions, type RpcCapabilities, type RpcPeer } from 'mixia-rpc'
+import type { ProcessInventory } from 'mixia-core'
+import type { CoreLaunchMode, CoreVersionTarget } from '../versions/registry.js'
 import type { HeartbeatSnapshot } from './heartbeat.js'
 
 const heartbeatSchema = z.strictObject({
@@ -36,12 +37,15 @@ export interface SpawnCoreOptions {
     onExit: (info: CoreExitInfo) => void
 }
 
-/** Handle to one active supervised mixia-cli child process and its bidirectional RPC peer. */
+/** Handle to one active core instance (hosted directly in-daemon or as an external child). */
 export interface ManagedCoreProcess {
     readonly pid: number | undefined
+    readonly mode: CoreLaunchMode
     readonly versionId: string
     readonly startedAt: number
-    readonly peer: RpcPeer
+    readonly peer?: RpcPeer
+    /** Execute one JSON-RPC 2.0 core method against this managed core instance. */
+    call<T = unknown>(method: string, params?: Record<string, unknown>, options?: RpcCallOptions): Promise<T>
     /** Perform optional rpc.hello negotiation and initial server.heartbeat within timeoutMs. */
     verifyStartup(
         timeoutMs: number,
@@ -57,6 +61,8 @@ export interface ManagedCoreProcess {
     forceKill(): Promise<void>
     /** Return the most recent bounded child stderr diagnostic lines. */
     stderrTail(): string[]
+    /** Return live kernel and reusable worker process metadata when hosted directly. */
+    processes?: () => ProcessInventory
 }
 
 /** Race a promise against a millisecond timeout, returning false if the deadline expires. */
@@ -240,9 +246,12 @@ export function spawnCoreProcess(options: SpawnCoreOptions): ManagedCoreProcess 
 
     return {
         pid: child.pid,
+        mode: 'external',
         versionId: options.target.id,
         startedAt,
         peer,
+        /** Forward one JSON-RPC 2.0 call over stdio to the external core child process. */
+        call: (method, params, callOptions) => peer.call(method, params, callOptions),
         verifyStartup,
         probeHeartbeat,
         gracefulStop,
