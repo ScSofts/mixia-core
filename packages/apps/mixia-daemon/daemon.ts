@@ -76,10 +76,9 @@ export async function createDaemon(options: CreateDaemonOptions): Promise<MixiaD
         }
     }
 
-    /** Close the client gateway first, then gracefully drain and stop core. */
+    /** Stop admission and drain core together so pending task.wait requests can settle. */
     async function close(drainTimeoutMs?: number) {
-        await gateway.close()
-        await supervisor.stop(drainTimeoutMs)
+        await Promise.all([gateway.close(), supervisor.stop(drainTimeoutMs)])
     }
 
     return {

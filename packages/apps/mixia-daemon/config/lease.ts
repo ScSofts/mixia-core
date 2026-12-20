@@ -13,6 +13,13 @@ export function isPidStale(pid: number): boolean {
     }
 }
 
+/** Read a validated lease owner, leaving stale PID detection to the caller. */
+export async function daemonOwner(daemonDir: string) {
+    const pid = Number(await readFile(join(daemonDir, '.daemon.pid'), 'utf8'))
+    checkRpc(Number.isSafeInteger(pid) && pid > 0, 'Invalid Mixia daemon lease', 'CONFIG')
+    return pid
+}
+
 /** Claim exclusive daemon ownership over a daemon state directory and return a release callback. */
 export async function acquireDaemonLease(daemonDir: string): Promise<() => Promise<void>> {
     const base = resolve(daemonDir)
@@ -27,8 +34,7 @@ export async function acquireDaemonLease(daemonDir: string): Promise<() => Promi
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
             throw error
         }
-        const pid = Number((await readFile(leasePath, 'utf8')).trim())
-        checkRpc(Number.isSafeInteger(pid) && pid > 0, 'Invalid Mixia daemon lease', 'CONFIG')
+        const pid = await daemonOwner(base)
         checkRpc(isPidStale(pid), 'Another Mixia daemon is supervising this home', 'BUSY')
         await unlink(leasePath)
         await claim()

@@ -15,7 +15,7 @@ export async function loadConfiguration(directory: string, env: NodeJS.ProcessEn
     const root = resolve(validate(nonempty, directory, 'data directory'))
     const file = join(root, 'config.toml')
     if (!(await inspect(root)) || !(await inspect(await resolvePath(root, 'config.toml')))) {
-        throw runtimeError('CONFIG', 'Missing ' + file + '. Run mixia-daemon --init --path $DATA_DIR')
+        throw runtimeError('CONFIG', 'Missing ' + file + '. Run mixia-daemon init --path "$DATA_DIR"')
     }
     const config = decode(globalSchema, await text(file), file)
     const workspace = config.workspace ?? hostDefaults.workspace

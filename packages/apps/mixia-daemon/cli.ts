@@ -1,95 +1,66 @@
 import { isRpcFailure } from 'mixia-rpc'
-import { acquireDaemonLease } from './config/lease.js'
-import { createDaemon } from './daemon.js'
+import { loadDaemonConfig } from './config/load.js'
 import { initializeHome } from './init/home.js'
-import { isLoopbackHost } from './security/auth.js'
+import { status, stopDaemon, stoppedStatus } from './management/control.js'
 import { parseDaemonOptions, usage } from './startup/arguments.js'
+import { launchBackground } from './startup/background.js'
+import { resolveHome } from './startup/directory.js'
+import { runDaemon } from './startup/serve.js'
 
-/** Resolve the target Mixia home directory from --path, MIXIA_HOME or default .mixia. */
-function resolveTargetDirectory(pathFlag?: string): string {
-    const directory = pathFlag ?? process.env.MIXIA_HOME ?? '.mixia'
-    return directory.trim() || '.mixia'
+/** Emit a single JSON record for management clients. Server diagnostics remain on stderr. */
+function report(result: unknown) {
+    process.stdout.write(JSON.stringify(result) + '\n')
 }
 
-/** Run help, full Mixia home initialization, or the supervised daemon server. */
+/** Validate the edited settings before draining and replacing an existing daemon. */
+async function restart(home: string) {
+    await loadDaemonConfig(home)
+    await stopDaemon(home)
+    report(await launchBackground(home))
+}
+
+/** Select the target home and run one foreground or management command. */
 async function main() {
     const options = parseDaemonOptions()
-    if (options.help) {
+    if (options.command === 'help') {
         console.error(usage)
         return
     }
-    const directory = resolveTargetDirectory(options.path)
-    if (options.init) {
-        const result = await initializeHome(directory, {
-            host: options.host,
-            port: options.port,
-            allowRemote: options.allowRemote,
-            workspace: options.workspace,
-            coreEntry: options.coreEntry,
-        })
-        console.error('Initialized Mixia home ' + result.root)
-        console.error('Daemon config: ' + result.daemonConfig)
-        console.error('Auth token file: ' + result.tokenFile)
-        console.error('Secrets file: ' + result.secretsFile)
-        return
-    }
-
-    const daemon = await createDaemon({
-        directory,
-        host: options.host,
-        port: options.port,
-        allowRemote: options.allowRemote,
-        workspace: options.workspace,
-        coreEntry: options.coreEntry,
-    })
-
-    if (!isLoopbackHost(daemon.config.network.host) && !daemon.config.network.tls) {
-        console.error(
-            'mixia-daemon: warning — listening on non-loopback host without TLS; place behind a TLS reverse proxy or configure [network.tls].',
-        )
-    }
-
-    const release = await acquireDaemonLease(daemon.config.paths.daemonDir)
-    let stopping = false
-    /** Placeholder resolver replaced synchronously by the shutdown promise below. */
-    let resolveStop: () => void = () => undefined
-    const stopped = new Promise<void>((resolve) => {
-        resolveStop = resolve
-    })
-
-    /** Trigger a single graceful shutdown on SIGINT or SIGTERM. */
-    function onSignal() {
-        if (stopping) {
+    const home = await resolveHome(options.path, options.command !== 'run' && options.command !== 'init')
+    switch (options.command) {
+        case 'init':
+            await initializeHome(home)
+            console.error('Initialized Mixia home ' + home)
             return
-        }
-        stopping = true
-        resolveStop()
+        case 'run':
+            return options.detach ? report(await launchBackground(home)) : runDaemon(home)
+        case 'status':
+            return report(await status(home))
+        case 'restart':
+            return restart(home)
+        case 'stop':
+            await stopDaemon(home)
+            return report(stoppedStatus(home))
     }
+}
 
-    process.once('SIGINT', onSignal)
-    process.once('SIGTERM', onSignal)
-    try {
-        const bound = await daemon.start()
-        console.error(`mixia-daemon listening on ${bound.url} (home: ${daemon.config.paths.root})`)
-        console.error(`mixia-daemon bearer token file: ${daemon.config.paths.tokenFile}`)
-        await stopped
-        await daemon.close()
-    } finally {
-        process.off('SIGINT', onSignal)
-        process.off('SIGTERM', onSignal)
-        await release()
+/** Explain known failures to the terminal or detached parent without exposing raw credentials. */
+function failureMessage(error: unknown) {
+    if (isRpcFailure(error)) {
+        return error.message
     }
+    const code = (error as NodeJS.ErrnoException)?.code
+    if (code?.startsWith('ERR_PARSE_ARGS')) {
+        return usage
+    }
+    return 'Command failed (' + (code ?? 'INTERNAL') + ')'
 }
 
 try {
     await main()
 } catch (error) {
-    const code = (error as NodeJS.ErrnoException)?.code
-    const reason = isRpcFailure(error)
-        ? error.message
-        : code?.startsWith('ERR_PARSE_ARGS')
-          ? usage
-          : 'Startup failed (' + (code ?? 'INTERNAL') + ')'
+    const reason = failureMessage(error)
     console.error('mixia-daemon: ' + reason)
+    process.send?.({ ready: false, error: reason })
     process.exitCode = 1
 }

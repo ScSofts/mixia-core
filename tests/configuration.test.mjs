@@ -80,7 +80,7 @@ test('server rejects an empty selected OpenAI key before starting any task', asy
 
 test('initialization preserves worker overrides and rejects invalid settings', async (t) => {
     const path = temporaryDirectory(t)
-    await assert.rejects(() => loadConfiguration(path, {}), /mixia-daemon --init --path/)
+    await assert.rejects(() => loadConfiguration(path, {}), /mixia-daemon init --path/)
     await initializeData(path)
     const worker = join(path, 'workers', 'common', 'config.toml')
     await writeFile(worker, 'name = "custom"\nmodel = "local"\n')

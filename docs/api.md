@@ -1,11 +1,14 @@
 # Mixia local API (JSON-RPC 2.0)
 
 From the repository root, set `DATA_DIR="$PWD/.mixia"` and [initialize the Mixia home](configuration.md) once with
-`yarn daemon --init --path "$DATA_DIR"` or `MIXIA_HOME="$DATA_DIR" npm run daemon -- --init`.
+`yarn daemon init --path "$DATA_DIR"` or `MIXIA_HOME="$DATA_DIR" npm run daemon -- init`.
 For HTTP or WebSocket clients, start the [daemon](daemon.md) with
-`yarn daemon --path "$DATA_DIR"` or `MIXIA_HOME="$DATA_DIR" npm run daemon`.
+`yarn daemon run --path "$DATA_DIR"` or `MIXIA_HOME="$DATA_DIR" npm run daemon -- run`.
+The foreground process prints its listener URL and token file path on stderr.
+See [sample startup output](daemon.md#expected-command-output) and the
+[authenticated workspace request](../README.md#how-to-use).
 
-For stdio clients, launch `node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" [workspace]`
+For stdio clients, stop any daemon using that home first. Launch `node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" [workspace]`
 directly as a child process. The positional workspace overrides `workspace` in `config.toml`. The
 server creates the selected workspace if needed. Startup failures go to stderr and exit
 nonzero. Use Node directly to keep package manager logs off stdout.

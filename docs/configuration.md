@@ -5,30 +5,46 @@ The `daemon` script builds the workspaces before launching the daemon.
 
 ```bash
 DATA_DIR="$PWD/.mixia"
-yarn daemon --init --path "$DATA_DIR"
-yarn daemon --path "$DATA_DIR"
+yarn daemon init --path "$DATA_DIR"
+yarn daemon run --path "$DATA_DIR"
 ```
 
 Alternatively, run the same script with npm. Setting `MIXIA_HOME` for each command keeps paths with spaces intact when npm forwards arguments on Windows.
 
 ```bash
 DATA_DIR="$PWD/.mixia"
-MIXIA_HOME="$DATA_DIR" npm run daemon -- --init
-MIXIA_HOME="$DATA_DIR" npm run daemon
+MIXIA_HOME="$DATA_DIR" npm run daemon -- init
+MIXIA_HOME="$DATA_DIR" npm run daemon -- run
 ```
 
-To run the headless stdio core server directly without the daemon:
+Both sequences print the initialized directory, then leave the foreground process running.
+With the default listener, expect output like this on stderr.
+
+```text
+Initialized Mixia home /home/sam/mixia/.mixia
+mixia-daemon listening on http://127.0.0.1:4789 (home: /home/sam/mixia/.mixia)
+mixia-daemon bearer token file: /home/sam/mixia/.mixia/daemon/auth.token
+```
+
+See [expected command output](daemon.md#expected-command-output) for background operation.
+To use the headless stdio server instead, stop the foreground daemon with Ctrl+C first.
 
 ```bash
 node packages/apps/mixia-cli/bin.js --path "$DATA_DIR"
 ```
 
+The CLI waits silently for a JSON line on stdin. Send the [heartbeat request](api.md#example-exchange)
+to check that stdout returns a response with `"status":"ok"`.
+
 `--path` (or `-p`) selects a directory. Relative paths resolve from the current
-working directory. When omitted, Mixia uses `MIXIA_HOME` and then `.mixia`.
+working directory. When omitted, initialization and startup use `MIXIA_HOME` and then `.mixia`.
+For `status`, `restart`, and `stop`, see [local daemon management](daemon.md#manage-a-local-daemon).
+Edit `network.host`, `network.port`, `network.allow_remote`, and `supervisor.workspace`
+in `daemon/daemon.toml`, then use `yarn daemon restart` or `npm run daemon -- restart`.
 An optional positional workspace overrides the startup workspace for `mixia-cli`, for
 example `node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website`.
 
-The daemon's `--init` option generates the root and worker TOML files from
+The daemon's `init` command generates the root and worker TOML files from
 [runtime defaults and presets](../packages/core/mixia-config/settings/defaults.ts).
 It validates listener and workspace flags against the [daemon schema](../packages/apps/mixia-daemon/config/schema.ts)
 before writing `daemon.toml`. It also installs [editable starter files](../packages/apps/mixia-daemon/template)

@@ -82,7 +82,7 @@ async function loadBearerToken(tokenFile: string, override?: string): Promise<st
 
 /**
  * Load and validate daemon.toml, bearer authentication token and resolved home paths.
- * Requires prior initialization via mixia-daemon --init --path $DATA_DIR.
+ * Requires prior initialization via mixia-daemon init --path $DATA_DIR.
  */
 export async function loadDaemonConfig(
     directory: string,
@@ -105,7 +105,7 @@ export async function loadDaemonConfig(
     if (!(await isRegularFile(paths.coreConfig)) || !(await isRegularFile(paths.daemonConfig))) {
         throw rpcError(
             'CONFIG',
-            'Missing initialized Mixia home at ' + root + '. Run mixia-daemon --init --path $DATA_DIR',
+            'Missing initialized Mixia home at ' + root + '. Run mixia-daemon init --path "$DATA_DIR"',
         )
     }
 
