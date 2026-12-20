@@ -1,13 +1,12 @@
 import { z } from 'zod'
-import { offsetSchema, type Runtime, type TaskStatus } from 'mixia-core'
+import { completed, offsetSchema, type Runtime } from 'mixia-core'
 import { empty, method } from './method.js'
-
-const terminalStatuses = new Set<TaskStatus>(['accepted', 'cancelled', 'failed'])
 
 const size = z.int().positive()
 const pool = z.strictObject({ maximum: size, allocated: z.int().nonnegative(), busy: z.int().nonnegative() })
 
-const heartbeatResult = z.strictObject({
+/** Validates the operational liveness snapshot returned by server.heartbeat. */
+export const heartbeatResultSchema = z.strictObject({
     status: z.literal('ok'),
     time: offsetSchema,
     uptime_ms: offsetSchema,
@@ -19,13 +18,17 @@ const drainParams = z.strictObject({
     timeout_ms: z.int().nonnegative().max(300_000).optional(),
 })
 
-const drainResult = z.strictObject({
+/** Validates the structured outcome returned by server.drain. */
+export const drainResultSchema = z.strictObject({
     drained: z.boolean(),
     cancelled_kernels: offsetSchema,
 })
 
+/** Snapshot returned by server.heartbeat. */
+export type HeartbeatSnapshot = z.infer<typeof heartbeatResultSchema>
+
 /** Reports the outcome of a graceful server.drain operation. */
-export type DrainOutcome = z.infer<typeof drainResult>
+export type DrainOutcome = z.infer<typeof drainResultSchema>
 
 /** Register server liveness, worker pool and graceful drain methods for the local API. */
 export function serverMethods(
@@ -36,7 +39,7 @@ export function serverMethods(
     /** Return current server liveness, uptime and active operational counts. */
     function heartbeat() {
         const now = Date.now()
-        const active_tasks = runtime.tree().filter((task) => !terminalStatuses.has(task.status)).length
+        const active_tasks = runtime.tree().filter((task) => !completed(task.status)).length
         const pending_permissions = runtime.requests().filter((request) => request.approver === 'user').length
         return {
             status: 'ok' as const,
@@ -48,8 +51,10 @@ export function serverMethods(
     }
 
     return {
-        'server.heartbeat': method(empty, heartbeatResult, heartbeat),
-        'server.drain': method(drainParams, drainResult, ({ timeout_ms }) => onDrain(timeout_ms ?? 10_000)),
+        'server.heartbeat': method(empty, heartbeatResultSchema, heartbeat),
+        'server.drain': method(drainParams, drainResultSchema, ({ timeout_ms }) =>
+            onDrain(timeout_ms ?? 10_000),
+        ),
         'worker.pool': method(empty, pool, runtime.workerPool.status),
         'worker.resize': method(z.strictObject({ maximum: size }), pool, ({ maximum }) => {
             runtime.workerPool.resize(maximum)

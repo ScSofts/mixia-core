@@ -2,7 +2,7 @@ import { isRpcFailure } from 'mixia-rpc'
 import { loadDaemonConfig } from './config/load.js'
 import { initializeHome } from './init/home.js'
 import { status, stopDaemon, stoppedStatus } from './management/control.js'
-import { parseDaemonOptions, usage } from './startup/arguments.js'
+import { parseDaemonOptions, usage, type DaemonCommand } from './startup/arguments.js'
 import { launchBackground } from './startup/background.js'
 import { resolveHome } from './startup/directory.js'
 import { runDaemon } from './startup/serve.js'
@@ -19,6 +19,26 @@ async function restart(home: string) {
     report(await launchBackground(home))
 }
 
+/** Exhaustively map each supported CLI subcommand to its execution handler. */
+const handlers: Record<DaemonCommand, (home: string, detach: boolean) => Promise<void> | void> = {
+    /** Scaffold missing home and daemon configuration files without starting a process. */
+    init: async (home) => {
+        await initializeHome(home)
+        console.error('Initialized Mixia home ' + home)
+    },
+    /** Launch the daemon either detached in the background or attached in the foreground. */
+    run: async (home, detach) => (detach ? report(await launchBackground(home)) : runDaemon(home)),
+    /** Print the live or stopped daemon status snapshot as JSON. */
+    status: async (home) => report(await status(home)),
+    /** Validate settings, stop the current daemon and launch a fresh background instance. */
+    restart: (home) => restart(home),
+    /** Gracefully drain and stop any running daemon instance for the home. */
+    stop: async (home) => {
+        await stopDaemon(home)
+        report(stoppedStatus(home))
+    },
+}
+
 /** Select the target home and run one foreground or management command. */
 async function main() {
     const options = parseDaemonOptions()
@@ -27,21 +47,7 @@ async function main() {
         return
     }
     const home = await resolveHome(options.path, options.command !== 'run' && options.command !== 'init')
-    switch (options.command) {
-        case 'init':
-            await initializeHome(home)
-            console.error('Initialized Mixia home ' + home)
-            return
-        case 'run':
-            return options.detach ? report(await launchBackground(home)) : runDaemon(home)
-        case 'status':
-            return report(await status(home))
-        case 'restart':
-            return restart(home)
-        case 'stop':
-            await stopDaemon(home)
-            return report(stoppedStatus(home))
-    }
+    return handlers[options.command](home, options.detach)
 }
 
 /** Explain known failures to the terminal or detached parent without exposing raw credentials. */

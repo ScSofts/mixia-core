@@ -5,11 +5,22 @@ import { createServer as httpServer } from 'node:http'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
-import { createServer } from '../packages/apps/mixia-cli/dist/startup/server.js'
+import { createProviderModel, createServer, providerAdapters } from 'mixia-cli'
 import { parse, stringify } from 'smol-toml'
-import { globalSettings, hostDefaults, loadConfiguration } from 'mixia-config'
-import { contextDefaults, defaults, presets, retrievalDefaults, viewDefaults } from 'mixia-core'
+import { globalSettings, hostDefaults, loadConfiguration, PROVIDER_ADAPTERS } from 'mixia-config'
 import {
+    AGENT_TRANSPORT_ENV_KEYS,
+    completed,
+    contextDefaults,
+    defaults,
+    presets,
+    retrievalDefaults,
+    taskStatusSchema,
+    TERMINAL_TASK_STATUSES,
+    viewDefaults,
+} from 'mixia-core'
+import {
+    ALLOWED_TRANSPORT_KEYS,
     daemonTomlSchema,
     defaultDaemonToml,
     initializeData,
@@ -60,6 +71,24 @@ test('daemon initialization validates before writing, escapes TOML and preserves
     assert.equal(saved.network.port, 0)
     assert.equal(saved.supervisor.workspace, 'demo')
     assert.equal((await loadConfiguration(path)).model, 'custom')
+    assert.throws(() => defaultDaemonToml({ workspace: 'global' }), { code: 'CONFIG' })
+    assert.throws(() => defaultDaemonToml({ workspace: 'a'.repeat(65) }), { code: 'CONFIG' })
+})
+
+test('shared adapter, terminal-status and transport-env definitions stay synchronized across packages', () => {
+    assert.deepEqual(Object.keys(providerAdapters).sort(), [...PROVIDER_ADAPTERS].sort())
+    PROVIDER_ADAPTERS.forEach((adapter) => {
+        const model = createProviderModel({ adapter, api_key: 'test-key' })
+        assert.equal(typeof model, 'function')
+    })
+    assert.throws(() => createProviderModel({ adapter: 'nonexistent' }), { code: 'CONFIG' })
+    const terminal = new Set(TERMINAL_TASK_STATUSES)
+    taskStatusSchema.options.forEach((status) => {
+        assert.equal(completed(status), terminal.has(status))
+    })
+    AGENT_TRANSPORT_ENV_KEYS.forEach((key) => {
+        assert.ok(ALLOWED_TRANSPORT_KEYS.includes(key))
+    })
 })
 
 test('provider requires an explicit adapter, valid endpoint, nonempty key and paired prices when supplied', async (t) => {

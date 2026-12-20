@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
+import { TERMINAL_TASK_STATUSES } from 'mixia-core'
 import { checkRpc } from 'mixia-rpc'
 import { createJsonStore } from '../storage/json.js'
 
@@ -57,7 +58,7 @@ export interface RecoveryStore {
     dismiss(tid: string): Promise<void>
 }
 
-const terminalEventTypes = new Set(['task_accepted', 'task_cancelled', 'task_failed'])
+const terminalEventTypes = new Set<string>(TERMINAL_TASK_STATUSES.map((status) => 'task_' + status))
 
 /** Accept older state files without resolutions and reject invalid snapshots before overwriting them. */
 async function loadState(file: string): Promise<RecoveryState> {

@@ -1,23 +1,10 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import type { Readable, Writable } from 'node:stream'
-import { z } from 'zod'
+import { drainResultSchema, heartbeatResultSchema, type DrainOutcome } from 'mixia-cli'
 import { createRpcPeer, rpcError, type RpcCallOptions, type RpcCapabilities, type RpcPeer } from 'mixia-rpc'
 import type { ProcessInventory } from 'mixia-core'
 import type { CoreLaunchMode, CoreVersionTarget } from '../versions/registry.js'
 import type { HeartbeatSnapshot } from './heartbeat.js'
-
-const heartbeatSchema = z.strictObject({
-    status: z.literal('ok'),
-    time: z.number().nonnegative(),
-    uptime_ms: z.number().nonnegative(),
-    active_tasks: z.int().nonnegative(),
-    pending_permissions: z.int().nonnegative(),
-})
-
-const drainOutcomeSchema = z.strictObject({
-    drained: z.boolean(),
-    cancelled_kernels: z.int().nonnegative(),
-})
 
 /** Reports the exit signal or status code of a supervised mixia-cli child process. */
 export interface CoreExitInfo {
@@ -53,10 +40,7 @@ export interface ManagedCoreProcess {
     /** Send a single server.heartbeat probe and validate its snapshot. */
     probeHeartbeat(timeoutMs: number): Promise<HeartbeatSnapshot>
     /** Attempt graceful server.drain, then SIGTERM and SIGKILL fallback until the process exits. */
-    gracefulStop(
-        drainTimeoutMs: number,
-        killGraceMs: number,
-    ): Promise<{ drained: boolean; cancelled_kernels: number }>
+    gracefulStop(drainTimeoutMs: number, killGraceMs: number): Promise<DrainOutcome>
     /** Terminate the child process immediately and await process exit. */
     forceKill(): Promise<void>
     /** Return the most recent bounded child stderr diagnostic lines. */
@@ -196,7 +180,7 @@ export function spawnCoreProcess(options: SpawnCoreOptions): ManagedCoreProcess 
     /** Invoke server.heartbeat and validate its structured health snapshot. */
     async function probeHeartbeat(timeoutMs: number): Promise<HeartbeatSnapshot> {
         const raw = await peer.call<unknown>('server.heartbeat', {}, { timeoutMs })
-        const parsed = heartbeatSchema.safeParse(raw)
+        const parsed = heartbeatResultSchema.safeParse(raw)
         if (!parsed.success) {
             throw rpcError('INVALID', 'Invalid server.heartbeat response')
         }
@@ -222,7 +206,7 @@ export function spawnCoreProcess(options: SpawnCoreOptions): ManagedCoreProcess 
                     { timeout_ms: drainTimeoutMs },
                     { timeoutMs: drainTimeoutMs + 1_000 },
                 )
-                const parsed = drainOutcomeSchema.safeParse(raw)
+                const parsed = drainResultSchema.safeParse(raw)
                 if (parsed.success) {
                     outcome = parsed.data
                 }

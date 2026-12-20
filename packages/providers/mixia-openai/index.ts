@@ -17,3 +17,9 @@ export function openAI(options: ProviderOptions = {}): Model {
 export function chatCompletions(options: ProviderOptions): Model {
     return adapter(options, true)
 }
+
+/** Map OpenAI-compatible adapter IDs to their corresponding model factory functions. */
+export const openAIAdapters = {
+    'openai-responses': openAI,
+    'chat-completions': chatCompletions,
+} as const

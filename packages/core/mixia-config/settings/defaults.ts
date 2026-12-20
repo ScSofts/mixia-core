@@ -8,14 +8,14 @@ import {
     viewDefaults,
     type WorkerPreset,
 } from 'mixia-core'
-import { globalSchema, workerSchema } from './schema.js'
+import { globalSchema, PROVIDER_ADAPTERS, workerSchema, type ProviderAdapterId } from './schema.js'
 
 /** Share host defaults between missing settings in existing homes and newly generated files. */
 export const hostDefaults = {
     workspace: 'default',
     model: 'gpt-4.1-mini',
     persist: true,
-    provider: { adapter: 'openai-responses' },
+    provider: { adapter: PROVIDER_ADAPTERS[0] as ProviderAdapterId },
 } as const
 
 /** Omit the inherited model and keep private instructions in the worker's separate SOUL.md. */

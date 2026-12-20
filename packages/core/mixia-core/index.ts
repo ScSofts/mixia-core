@@ -8,6 +8,8 @@ export { serveKernel } from './process/kernel.js'
 export { serveWorker } from './process/worker.js'
 /** Expose the model factory contract accepted by serveKernel and serveWorker. */
 export type { ModelFactory } from './process/agent.js'
+/** Expose allowlisted child transport environment keys and filtering helper. */
+export { AGENT_TRANSPORT_ENV_KEYS, filterEnvironment } from './process/child.js'
 /** Expose common validators, identifiers and errors. */
 export * from './common.js'
 /** Expose operational event subscriptions. */
@@ -30,8 +32,8 @@ export * from './agent/presets.js'
 export * from './runtime/archive.js'
 /** Expose Zod schemas shared by clients and packs. */
 export * from './schema.js'
-/** Expose task usage aggregation. */
-export { usage } from './task/state.js'
+/** Expose task usage aggregation and terminal status check. */
+export { completed, usage } from './task/state.js'
 /** Expose atomic writes and file revisions. */
 export * from './workspace/revisions.js'
 /** Expose workspace tree snapshots. */

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { rpcError, type DispatchContext } from 'mixia-rpc'
+import { RPC_CANCEL_METHOD, RPC_HELLO_METHOD, rpcError, type DispatchContext } from 'mixia-rpc'
 import type { Supervisor } from '../supervisor/supervisor.js'
 import type { RecoveryStore } from '../supervisor/recovery.js'
 import { versionIdSchema, type VersionRegistry } from '../versions/registry.js'
@@ -21,7 +21,7 @@ const switchParam = z.strictObject({
     rollback_on_failure: z.boolean().optional(),
 })
 
-const reservedControlMethods = new Set(['rpc.hello', 'rpc.cancel', 'server.drain'])
+const reservedControlMethods = new Set([RPC_HELLO_METHOD, RPC_CANCEL_METHOD, 'server.drain'])
 
 /** Dependencies wired into the daemon JSON-RPC method router. */
 export interface DaemonMethodDependencies {

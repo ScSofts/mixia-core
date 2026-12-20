@@ -1,11 +1,7 @@
-/** Snapshot returned by mixia-core's server.heartbeat RPC method. */
-export interface HeartbeatSnapshot {
-    status: 'ok'
-    time: number
-    uptime_ms: number
-    active_tasks: number
-    pending_permissions: number
-}
+import type { HeartbeatSnapshot } from 'mixia-cli'
+
+/** Re-export the authoritative server.heartbeat snapshot contract from mixia-cli. */
+export type { HeartbeatSnapshot }
 
 /** Configures periodic heartbeat polling against the supervised mixia-cli process. */
 export interface HeartbeatMonitorOptions {

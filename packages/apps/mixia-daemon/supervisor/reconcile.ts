@@ -1,5 +1,6 @@
 import { readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { TERMINAL_TASK_STATUSES } from 'mixia-core'
 import { isPidStale } from '../config/lease.js'
 import type { InterruptedSessionRecord, RecoveryStore, SessionSummary } from './recovery.js'
 
@@ -35,7 +36,7 @@ export interface Reconciler {
     reconcile(context: ReconcileContext): Promise<ReconcileResult>
 }
 
-const terminalStatuses = new Set(['accepted', 'cancelled', 'failed'])
+const terminalStatuses = new Set<string>(TERMINAL_TASK_STATUSES)
 
 /** Remove a verified stale .cli.pid lease file left behind by an abrupt mixia-cli crash. */
 export function createStaleLeaseReconciler(): Reconciler {

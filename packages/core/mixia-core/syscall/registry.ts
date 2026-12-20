@@ -24,6 +24,7 @@ import {
     validate,
 } from '../schema.js'
 import type { Args, ToolSchema } from '../contracts.js'
+import type { ContextSyscall, ViewSyscall } from './names.js'
 
 const schemas = new Map<string, z.ZodObject>()
 
@@ -31,6 +32,13 @@ const schemas = new Map<string, z.ZodObject>()
 function tool(name: string, description: string, schema: z.ZodObject): ToolSchema {
     schemas.set(name, schema)
     return { name, description, parameters: jsonParameters(schema) }
+}
+
+/** Register one typed syscall group so missing or extra family members fail at compile time. */
+function toolGroup<K extends string>(entries: Record<K, { description: string; schema: z.ZodObject }>) {
+    return (Object.entries(entries) as [K, { description: string; schema: z.ZodObject }][]).map(
+        ([name, { description, schema }]) => tool(name, description, schema),
+    )
 }
 
 /** Reject unregistered actions before dispatch. Only call and call-batch can reach pack tools. */
@@ -47,16 +55,48 @@ const grant = tid.extend({ abilities: list })
 const read = z.strictObject(textReadFields)
 const empty = z.strictObject({})
 
+const contextTools = toolGroup<ContextSyscall>({
+    'context-list': {
+        description: 'List message references in your own history. Default newest page.',
+        schema: listContextSchema,
+    },
+    'context-read': {
+        description: 'Read historical data by message_id. Continue at next offset.',
+        schema: readContextSchema,
+    },
+    'context-search': {
+        description: 'Search your own historical messages for literal text.',
+        schema: searchContextSchema,
+    },
+    'context-compact': {
+        description: 'Compact older exchanges while retaining originals.',
+        schema: compactOptionsSchema,
+    },
+})
+
+const viewTools = toolGroup<ViewSyscall>({
+    'view-list': {
+        description: 'List stored tool call outputs available in this task by call_id.',
+        schema: listViewSchema,
+    },
+    'view-read': {
+        description: 'Seek by 1-based line or byte offset and read a bounded slice of a stored tool result.',
+        schema: readViewSchema,
+    },
+    'view-search': {
+        description:
+            'Search a stored tool result for literal text with optional context lines and pagination.',
+        schema: searchViewSchema,
+    },
+    'view-match': {
+        description: 'Regex match lines of a stored tool result with optional context lines and pagination.',
+        schema: matchViewSchema,
+    },
+})
+
 /** Lists the task, permission and private context operations available to every agent. */
 export const taskSyscalls = [
-    tool(
-        'context-list',
-        'List message references in your own history. Default newest page.',
-        listContextSchema,
-    ),
-    tool('context-read', 'Read historical data by message_id. Continue at next offset.', readContextSchema),
-    tool('context-search', 'Search your own historical messages for literal text.', searchContextSchema),
-    tool('context-compact', 'Compact older exchanges while retaining originals.', compactOptionsSchema),
+    ...contextTools,
     tool(
         'call',
         'Execute one granted ability tool by name with its args. See ability_tools for schemas.',
@@ -75,22 +115,7 @@ export const taskSyscalls = [
             '{"name":"view-read","args":{"call_id":"<call_id>","line":350,"max_lines":1}}]}.',
         batchSchema,
     ),
-    tool('view-list', 'List stored tool call outputs available in this task by call_id.', listViewSchema),
-    tool(
-        'view-read',
-        'Seek by 1-based line or byte offset and read a bounded slice of a stored tool result.',
-        readViewSchema,
-    ),
-    tool(
-        'view-search',
-        'Search a stored tool result for literal text with optional context lines and pagination.',
-        searchViewSchema,
-    ),
-    tool(
-        'view-match',
-        'Regex match lines of a stored tool result with optional context lines and pagination.',
-        matchViewSchema,
-    ),
+    ...viewTools,
     tool(
         'spawn',
         'Delegate work with selected context and grants. Children inherit the caller’s workspace.',

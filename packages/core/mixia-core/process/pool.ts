@@ -7,6 +7,7 @@ import type {
     WorkerPoolStatus,
 } from '../contracts.js'
 import type { CompactOptions } from '../schema/context.js'
+import type { BatchContextSyscall } from '../syscall/names.js'
 import type { State } from '../task/state.js'
 import { runProcessSession, type BridgeContext, type ProcessSession } from './bridge.js'
 import { spawnAgentProcess, type ManagedAgentProcess } from './child.js'
@@ -281,11 +282,8 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
         /** Execute manual context compaction inside an active child process when present. */
         compactLive: (tid: string, options: CompactOptions) => sessions.get(tid)?.runCompact(options),
         /** Execute a batch context syscall inside an active child process when present. */
-        contextOpLive: (
-            tid: string,
-            name: 'context-compact' | 'context-list' | 'context-search',
-            args: Record<string, unknown>,
-        ) => sessions.get(tid)?.runContextOp(name, args),
+        contextOpLive: (tid: string, name: BatchContextSyscall, args: Record<string, unknown>) =>
+            sessions.get(tid)?.runContextOp(name, args),
     }
 }
 

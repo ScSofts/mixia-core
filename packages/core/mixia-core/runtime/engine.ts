@@ -16,6 +16,7 @@ import { createScheduler } from '../scheduler/admission.js'
 import type { Dependencies } from '../scheduler/dependencies.js'
 import type { Publish } from '../event/stream.js'
 import { terminal, wake, waitForResult, type Registry, type State } from '../task/registry.js'
+import { isBatchContextSyscall } from '../syscall/names.js'
 import { createTaskCalls } from '../syscall/tasks.js'
 import { createInference, type Infer } from './inference.js'
 import { createHandler } from './response.js'
@@ -46,8 +47,6 @@ export interface Hooks {
     call: Call
     process?: ProcessHooks
 }
-
-const batchContextNames = new Set(['context-compact', 'context-list', 'context-search'])
 
 /** Coordinate task registration, process-owned or embedded loops, cancellation and completion. */
 export function createEngine(
@@ -118,12 +117,8 @@ export function createEngine(
     /** Route batch context steps to a live child process when active, else use host context handlers. */
     const liveCall: Call = (s, name, args) => {
         const live =
-            processPool && batchContextNames.has(name)
-                ? processPool.contextOpLive(
-                      s.task.tid,
-                      name as 'context-compact' | 'context-list' | 'context-search',
-                      args,
-                  )
+            processPool && isBatchContextSyscall(name)
+                ? processPool.contextOpLive(s.task.tid, name, args)
                 : undefined
         return live ?? hooks.call(s, name, args)
     }

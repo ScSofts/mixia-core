@@ -10,7 +10,8 @@ import {
     type InitMessage,
 } from './protocol.js'
 
-const transportKeys = [
+/** Allowlisted Windows system, TLS certificate and proxy environment keys for trusted child agents. */
+export const AGENT_TRANSPORT_ENV_KEYS = [
     'SystemRoot',
     'WINDIR',
     'NODE_EXTRA_CA_CERTS',
@@ -23,13 +24,21 @@ const transportKeys = [
     'http_proxy',
     'https_proxy',
     'no_proxy',
-]
+] as const
+
+/** Copy only explicitly allowlisted defined keys from the supplied host environment. */
+export function filterEnvironment(
+    keys: readonly string[],
+    baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+    return Object.fromEntries(
+        keys.filter((key) => baseEnv[key] !== undefined).map((key) => [key, baseEnv[key]]),
+    )
+}
 
 /** Pass only system and network settings to trusted agent processes, omitting unset keys. */
 function transportEnvironment() {
-    return Object.fromEntries(
-        transportKeys.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]),
-    )
+    return filterEnvironment(AGENT_TRANSPORT_ENV_KEYS)
 }
 
 /** Callbacks receiving validated messages and fatal errors from one managed child process. */

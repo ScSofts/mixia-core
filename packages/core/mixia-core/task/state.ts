@@ -1,5 +1,6 @@
 import type { Conversation } from '../context/history.js'
 import type { ViewStore } from '../context/view/store.js'
+import { TERMINAL_TASK_STATUSES } from '../schema/task.js'
 import { notifyAll } from '../shared/values.js'
 import type { Task, Delivery, TaskStatus } from '../contracts.js'
 
@@ -27,8 +28,10 @@ export interface State {
     todos: { text: string; tid: string; done: boolean }[]
 }
 
+const terminalStatusSet = new Set<string>(TERMINAL_TASK_STATUSES)
+
 /** Determine whether a status permanently closes a task. */
-export const completed = (status: TaskStatus) => ['accepted', 'failed', 'cancelled'].includes(status)
+export const completed = (status: TaskStatus) => terminalStatusSet.has(status)
 
 /** Check whether the current task can no longer accept revisions. */
 export const terminal = (s: State) => completed(s.task.status)

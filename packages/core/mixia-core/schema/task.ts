@@ -40,6 +40,14 @@ export const taskStatusSchema = z.enum([
     'failed',
 ])
 
+/** Lifecycle states that permanently close a task and cannot accept revisions. */
+export const TERMINAL_TASK_STATUSES = ['accepted', 'cancelled', 'failed'] as const satisfies readonly z.infer<
+    typeof taskStatusSchema
+>[]
+
+/** Union of permanently terminal task lifecycle states. */
+export type TerminalTaskStatus = (typeof TERMINAL_TASK_STATUSES)[number]
+
 /**
  * Project a task onto public operational fields and its submitted deliverable.
  * Parsing strips private prompts, context and raw failure text.

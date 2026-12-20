@@ -2,19 +2,22 @@ import { z } from 'zod'
 import { notificationMessage } from 'mixia-rpc'
 import type { DaemonEvent } from '../supervisor/events.js'
 
+/** Authoritative event push channels available to WebSocket subscribers. */
+export const EVENT_CHANNELS = ['runtime', 'daemon'] as const
+
+/** Union of valid WebSocket event push channel names. */
+export type EventChannel = (typeof EVENT_CHANNELS)[number]
+
 /** Validates per-client WebSocket event subscription filters. */
 export const subscriptionFilterSchema = z.strictObject({
-    channels: z
-        .array(z.enum(['runtime', 'daemon']))
-        .min(1)
-        .optional(),
+    channels: z.array(z.enum(EVENT_CHANNELS)).min(1).optional(),
     workspace_id: z.string().min(1).optional(),
     kernel_tid: z.string().min(1).optional(),
 })
 
 /** Per-client filter controlling which runtime.event and daemon.event notifications are pushed. */
 export interface EventFilter {
-    channels: readonly ('runtime' | 'daemon')[]
+    channels: readonly EventChannel[]
     workspace_id?: string
     kernel_tid?: string
 }
@@ -49,7 +52,7 @@ export interface EventHub {
 
 /** Default filter subscribed to both runtime and daemon event channels. */
 export function defaultEventFilter(): EventFilter {
-    return { channels: ['runtime', 'daemon'] }
+    return { channels: [...EVENT_CHANNELS] }
 }
 
 /** Determine whether a runtime.event payload satisfies a subscriber's filter criteria. */

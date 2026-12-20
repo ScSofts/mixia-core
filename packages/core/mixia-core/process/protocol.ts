@@ -12,6 +12,7 @@ import {
     stringsSchema,
     workspaceId,
 } from '../schema/values.js'
+import { BATCH_CONTEXT_SYSCALLS } from '../syscall/names.js'
 
 const roleSchema = z.enum(['kernel', 'worker'])
 const toolSchema = z.strictObject({ name: nonempty, description: nonempty, parameters: argsSchema })
@@ -159,7 +160,7 @@ export const hostMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('context_op'),
         assignment: z.uuid(),
         req: z.uuid(),
-        name: z.enum(['context-compact', 'context-list', 'context-search']),
+        name: z.enum(BATCH_CONTEXT_SYSCALLS),
         args: argsSchema,
     }),
     z.strictObject({

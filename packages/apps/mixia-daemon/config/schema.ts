@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { hostDefaults } from 'mixia-config'
+import { workspaceId } from 'mixia-core'
 import { rpcError } from 'mixia-rpc'
 import { stringify } from 'smol-toml'
 import { isLoopbackHost } from '../security/auth.js'
@@ -11,7 +12,6 @@ export const DEFAULT_DAEMON_HOST = '127.0.0.1'
 export const DEFAULT_DAEMON_PORT = 4789
 
 const nonempty = z.string().trim().min(1)
-const workspaceId = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/)
 const positiveInt = z.int().positive()
 const nonNegInt = z.int().nonnegative()
 

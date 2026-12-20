@@ -3,6 +3,7 @@ import type { Delivery, Limits } from '../contracts.js'
 import type { Publish } from '../event/stream.js'
 import type { ActionRunner, createDispatcher } from '../runtime/dispatch.js'
 import type { CompactOptions, CompactResult } from '../schema/context.js'
+import type { BatchContextSyscall } from '../syscall/names.js'
 import type { createTaskCalls } from '../syscall/tasks.js'
 import type { Registry, State } from '../task/registry.js'
 import type { ManagedAgentProcess } from './child.js'
@@ -263,10 +264,7 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
         )
 
     /** Execute a batch context syscall inside the child's live conversation state. */
-    const runContextOp = (
-        name: 'context-compact' | 'context-list' | 'context-search',
-        args: Record<string, unknown>,
-    ) =>
+    const runContextOp = (name: BatchContextSyscall, args: Record<string, unknown>) =>
         sendChildContextRequest<unknown>(compactWaiters, (req) =>
             proc.send({ type: 'context_op', assignment, req, name, args }),
         )

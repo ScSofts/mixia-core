@@ -23,13 +23,19 @@ const agentFields = {
 /** Limit authorized worker changes to agent settings and require the prior revision. */
 export const changeSchema = z.strictObject({ revision: text, ...agentFields })
 
+/** Authoritative list of supported host model provider adapter identifiers. */
+export const PROVIDER_ADAPTERS = ['openai-responses', 'chat-completions'] as const
+
+/** Union of supported host model provider adapter identifiers. */
+export type ProviderAdapterId = (typeof PROVIDER_ADAPTERS)[number]
+
 /**
  * Private host connection shared by the kernel and workers. The adapter selects
  * the wire protocol independently of the optional full request URL. Prices
  * must be supplied together and are measured per million tokens.
  */
 export const providerSchema = z.strictObject({
-    adapter: z.enum(['openai-responses', 'chat-completions']),
+    adapter: z.enum(PROVIDER_ADAPTERS),
     endpoint: z.url({ protocol: /^https?$/ }).optional(),
     api_key: z.string().regex(/^\S+$/).optional(),
     prices: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),

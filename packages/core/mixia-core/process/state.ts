@@ -11,6 +11,7 @@ import { toolMessage, type Action } from '../message/model.js'
 import { failure } from '../runtime/feedback.js'
 import type { Settings } from '../runtime/options.js'
 import { compactOptionsSchema, type CompactOptions } from '../schema/context.js'
+import { isContextSyscall } from '../syscall/names.js'
 import type { State } from '../task/state.js'
 import type { AssignMessage, AuthoritySnapshot, ConversationDelta, InitMessage } from './protocol.js'
 
@@ -29,12 +30,8 @@ export interface ActiveTaskState {
     lastInstructions?: string
 }
 
-const contextCallNames = new Set(['context-compact', 'context-list', 'context-search', 'context-read'])
-
 /** Report whether a syscall executes directly against the child process's own conversation state. */
-export function isLocalContextCall(name: string) {
-    return contextCallNames.has(name)
-}
+export const isLocalContextCall = isContextSyscall
 
 /** Build a State-shaped view over the child's private conversation for shared context helpers. */
 function localStateView(active: ActiveTaskState): State {

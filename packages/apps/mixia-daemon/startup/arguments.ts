@@ -2,11 +2,17 @@ import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { checkRpc } from 'mixia-rpc'
 
-const commands = z.enum(['init', 'run', 'status', 'restart', 'stop'])
+/** Authoritative list of supported mixia-daemon CLI subcommands. */
+export const DAEMON_COMMANDS = ['init', 'run', 'status', 'restart', 'stop'] as const
+
+/** Union of supported mixia-daemon CLI subcommands. */
+export type DaemonCommand = (typeof DAEMON_COMMANDS)[number]
+
+const commands = z.enum(DAEMON_COMMANDS)
 
 /** Describe CLI operations and direct listener configuration to the home file. */
 export const usage = [
-    'Usage: mixia-daemon <init|run|status|restart|stop> [--path <directory>]',
+    `Usage: mixia-daemon <${DAEMON_COMMANDS.join('|')}> [--path <directory>]`,
     '       mixia-daemon run [--path <directory>] [--detach]',
     'Configure network and supervisor settings in daemon/daemon.toml.',
 ].join('\n')
