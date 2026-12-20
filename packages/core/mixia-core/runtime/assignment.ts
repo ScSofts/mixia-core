@@ -7,7 +7,7 @@ import { check } from '../common.js'
 import type { Assignment, WorkerPreset } from '../contracts.js'
 import { createWorkerRegistry } from '../agent/presets.js'
 import { context, instructions } from '../context/assemble.js'
-import { kernelTools, protocol } from '../model/protocol.js'
+import { kernelSyscalls, taskSyscalls } from '../syscall/registry.js'
 import type { Catalog } from '../ability/catalog.js'
 import type { Access } from '../ability/access.js'
 import type { Storage } from '../workspace/store.js'
@@ -54,10 +54,7 @@ export function createAgents(
 
     /** Resolve a preset and its grants before constructing private assignment messages. */
     const prepare =
-        (
-            access: Access,
-            fork: (tid: string, workspace: string, id: string, signal: AbortSignal) => Promise<string>,
-        ): Hooks['prepare'] =>
+        (access: Access): Hooks['prepare'] =>
         async (input, workspace, parent) => {
             check(workspace !== 'global' && storage.list().includes(workspace), 'Expected regular workspace')
             const preset = parent ? worker(input.preset) : kernel
@@ -73,15 +70,6 @@ export function createAgents(
                     parent ? { type: 'agent', tid: parent.task.tid } : { type: 'user' },
                 ),
             )
-            if (input.fork && parent) {
-                check(!parent.task.parent_tid, 'Only kernels may fork workspaces')
-                workspace = await fork(
-                    parent.task.kernel_tid,
-                    workspace,
-                    input.fork,
-                    parent.controller.signal,
-                )
-            }
             const selected = parent
                 ? preset.model
                 : await storage.locks.reading(
@@ -94,11 +82,7 @@ export function createAgents(
     /** Rebuild authority and instructions before selecting the conversation view. */
     function assemble(s: State, request?: CompactOptions) {
         const preset = s.task.parent_tid ? worker(s.task.preset) : kernel
-        const tools = [
-            ...protocol,
-            ...(s.task.parent_tid ? [] : kernelTools),
-            ...catalog.visible(s.task.abilities, preset.id),
-        ]
+        const tools = [...taskSyscalls, ...(s.task.parent_tid ? [] : kernelSyscalls)]
         const header = instructions(
             s,
             preset,
@@ -106,6 +90,7 @@ export function createAgents(
             workers,
             catalog.list(),
             tools.map((t) => t.name),
+            catalog.visible(s.task.abilities, preset.id),
         )
         const pending = requests().filter((req) => req.approver === s.task.tid)
         if (pending.length) {

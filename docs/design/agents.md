@@ -210,7 +210,9 @@ govern access independently of ordinary ability packs.
 | `kill` | Cancel a child task and its descendants |
 | `wait` | Wait for one or more child tasks |
 | `send` | Send a prompt to a parent or child |
-| `batch` | Execute multiple syscalls or tools in order within one tool call |
+| `call` | Invoke one granted ability tool |
+| `call-batch` | Invoke up to 20 ability tools in order in one inference |
+| `batch` | Execute up to 20 syscalls in order |
 
 #### spawn
 
@@ -231,7 +233,7 @@ spawn({
 
 Validate the preset and delegated abilities, assemble selected context, create an
 independent conversation, register the child, and enqueue it. Return `{tid}` immediately.
-The child uses its parent's workspace by default. The runtime exposes the tools
+The child always inherits its parent's workspace. The runtime exposes the tools
 authorized by the selected grants.
 
 #### kill
@@ -266,6 +268,25 @@ Deliver prompts through per-task mailboxes. Parents can address direct children 
 children can address their parent. Messages wake waiting recipients. A revision prompt
 can resume a submitted task. Unrelated task trees cannot communicate through this call.
 
+#### call and call-batch
+
+Only registered syscalls appear as model tools. The private `ability_tools` list
+supplies names, descriptions and argument schemas filtered by preset and grants.
+Pass one entry to `call`, or several entries to `call-batch` in one inference.
+
+```json
+{
+  "calls": [
+    { "name": "fs.read", "args": { "workspace": "current", "path": "README.md" } },
+    { "name": "fs.read", "args": { "workspace": "current", "path": "LICENSE" } }
+  ]
+}
+```
+
+Each entry resolves only against the pack catalog and rechecks live permissions.
+Both batch forms share ordering, error handling, grant tracking and result limits.
+Runtime API methods such as `workspace.create` are unavailable to agents.
+
 #### batch
 
 ```json
@@ -277,12 +298,12 @@ can resume a submitted task. Unrelated task trees cannot communicate through thi
 }
 ```
 
-Execute an ordered array of up to 20 syscalls or tools inside a single tool call—for
+Execute an ordered array of up to 20 syscalls inside a single tool call—for
 example, reading the start line and the finish line of a file view in one turn. Each
 sub-call runs through normal validation, authorization, locking and view limiting under
 its own runtime-issued `call_id`. By default (`stop_on_error: true`), a failing step
 halts remaining steps and marks them skipped; pass `stop_on_error: false` to run all
-steps independently. Nested `batch` calls and `context-read` are rejected inside a
+steps independently. Nested `batch` or `call-batch` calls and `context-read` are rejected inside a
 batch. The outer batch history record inherits the union of all sub-call grants.
 
 ### 5.2 Completion and acceptance

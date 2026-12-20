@@ -55,6 +55,8 @@ export function createCatalog() {
         }
         const pending = new Map<string, ToolSchema>()
         for (const { name, description, parameters, grants } of pack.tools) {
+            // Workspace management belongs exclusively to the user-facing runtime API.
+            check(!name.startsWith('workspace.'), 'Reserved workspace API namespace')
             check(!tools.has(name) && !pending.has(name), 'Duplicate tool')
             check(
                 grants.every((set) => set.every((id) => next.has(id))),

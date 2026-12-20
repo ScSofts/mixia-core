@@ -157,7 +157,7 @@ function resolveLineNumbers(
  * only up to the requested line, and all access fails with CONFLICT if the file changed.
  */
 export function readFileView(
-    storage: Storage,
+    storage: Pick<Storage, 'read'>,
     entry: FileViewEntry,
     args: { line?: number; offset?: number; max_lines?: number; max_bytes?: number },
     policy: ViewPolicy,
@@ -204,7 +204,7 @@ export function readFileView(
 
 /** Stream a versioned file through a line matcher and return paginated matches. */
 function scanMatches(
-    storage: Storage,
+    storage: Pick<Storage, 'read'>,
     entry: FileViewEntry,
     matchLine: (line: string, lineNumber: number, startByte: number) => MatchItem[],
     args: { context_lines?: number; offset?: number; limit?: number },
@@ -235,7 +235,7 @@ function scanMatches(
 
 /** Stream literal substring search across the full versioned file backing a view. */
 export function searchFileView(
-    storage: Storage,
+    storage: Pick<Storage, 'read'>,
     entry: FileViewEntry,
     args: {
         query: string
@@ -262,7 +262,7 @@ export function searchFileView(
 
 /** Stream line-scoped regex matching across the full versioned file backing a view. */
 export function matchFileView(
-    storage: Storage,
+    storage: Pick<Storage, 'read'>,
     entry: FileViewEntry,
     args: {
         pattern: string

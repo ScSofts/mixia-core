@@ -158,7 +158,7 @@ test('filesystem tools reserve writes without granting explicit lock authority',
                 { name: 'fs.lock', args: { path } },
             ]
             const call = calls[task.rounds - 1]
-            return call ? { calls: [call] } : { content: 'finished' }
+            return call ? { calls: [{ name: 'call', args: call }] } : { content: 'finished' }
         },
     })
     runtime.catalog.register(filesystem(runtime.storage))

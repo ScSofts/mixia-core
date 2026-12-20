@@ -23,11 +23,8 @@ export function isViewCall(name: string) {
 }
 
 /** Verify that a file-backed view still belongs to an authorized workspace scope for this task. */
-function checkFileScope(s: State, entry: FileViewEntry, ownsFork: (tid: string, id: string) => boolean) {
+function checkFileScope(s: State, entry: FileViewEntry) {
     const { workspace_id, path } = entry.source
-    if (entry.tool === 'fork-knowledge') {
-        return !s.task.parent_tid && path === knowledge && ownsFork(s.task.tid, workspace_id)
-    }
     if (entry.tool === 'knowledge-read') {
         return workspace_id === s.task.workspace_id && path === knowledge
     }
@@ -38,21 +35,16 @@ function checkFileScope(s: State, entry: FileViewEntry, ownsFork: (tid: string, 
 }
 
 /** Require an authorized view entry in the calling task and propagate its required grants. */
-function requireEntry(s: State, callId: string, ownsFork: (tid: string, id: string) => boolean) {
+function requireEntry(s: State, callId: string) {
     const entry = s.views.get(callId, s.task.abilities)
     check(entry, 'Tool result unavailable', 'NOT_FOUND')
-    check(entry.kind !== 'file' || checkFileScope(s, entry, ownsFork), 'Tool result unavailable', 'NOT_FOUND')
+    check(entry.kind !== 'file' || checkFileScope(s, entry), 'Tool result unavailable', 'NOT_FOUND')
     s.resultGrants = [...entry.grants]
     return entry
 }
 
 /** Handle builtin view-list, view-read, view-search and view-match syscalls ahead of fallback calls. */
-export function createViewCalls(
-    settings: Settings,
-    storage: Storage,
-    ownsFork: (tid: string, id: string) => boolean,
-    fallback: Call,
-): Call {
+export function createViewCalls(settings: Settings, storage: Pick<Storage, 'read'>, fallback: Call): Call {
     const policy = resolveViewPolicy(settings.context)
 
     /** Route view syscalls to text or file-backed view handlers and delegate other names unchanged. */
@@ -66,20 +58,20 @@ export function createViewCalls(
         }
         if (name === 'view-read') {
             const parsed = readViewSchema.parse(args)
-            const entry = requireEntry(s, parsed.call_id, ownsFork)
+            const entry = requireEntry(s, parsed.call_id)
             return entry.kind === 'file'
                 ? readFileView(storage, entry, parsed, policy, s.controller.signal)
                 : readView(entry, parsed, policy)
         }
         if (name === 'view-search') {
             const parsed = searchViewSchema.parse(args)
-            const entry = requireEntry(s, parsed.call_id, ownsFork)
+            const entry = requireEntry(s, parsed.call_id)
             return entry.kind === 'file'
                 ? searchFileView(storage, entry, parsed, policy, s.controller.signal)
                 : searchView(entry, parsed, policy)
         }
         const parsed = matchViewSchema.parse(args)
-        const entry = requireEntry(s, parsed.call_id, ownsFork)
+        const entry = requireEntry(s, parsed.call_id)
         return entry.kind === 'file'
             ? matchFileView(storage, entry, parsed, policy, s.controller.signal)
             : matchView(entry, parsed, policy)

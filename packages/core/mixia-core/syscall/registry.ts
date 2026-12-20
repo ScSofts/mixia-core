@@ -8,10 +8,12 @@ import {
     searchViewSchema,
     matchViewSchema,
 } from '../schema/context.js'
+import { check } from '../common.js'
 import { z } from 'zod'
 import {
     assignmentSchema,
     batchSchema,
+    batchStepSchema,
     deliverableSchema,
     jsonParameters,
     nonempty as str,
@@ -20,7 +22,6 @@ import {
     stringsSchema as list,
     textEditFields,
     validate,
-    workspaceId,
 } from '../schema.js'
 import type { Args, ToolSchema } from '../contracts.js'
 
@@ -32,20 +33,22 @@ function tool(name: string, description: string, schema: z.ZodObject): ToolSchem
     return { name, description, parameters: jsonParameters(schema) }
 }
 
-/** Validate known syscalls here and leave extension arguments for pack-specific validation. */
-export function parseCall(name: string, args: Args): Args {
+/** Reject unregistered actions before dispatch. Only call and call-batch can reach pack tools. */
+export function parseCall(name: string, args: Args, worker: boolean): Args {
+    check(!worker || !kernelSyscalls.some((tool) => tool.name === name), 'Kernel only', 'DENIED')
+    check(name !== 'submit' && name !== 'review', 'Use structured response for ' + name)
     const schema = schemas.get(name)
-    return schema ? validate(schema, args, name) : args
+    check(schema, 'Unknown syscall ' + name, 'NOT_FOUND')
+    return validate(schema, args, name)
 }
 
 const tid = z.strictObject({ tid: str })
 const grant = tid.extend({ abilities: list })
 const read = z.strictObject(textReadFields)
 const empty = z.strictObject({})
-const workspace = z.strictObject({ id: workspaceId })
 
 /** Lists the task, permission and private context operations available to every agent. */
-export const protocol = [
+export const taskSyscalls = [
     tool(
         'context-list',
         'List message references in your own history. Default newest page.',
@@ -55,8 +58,18 @@ export const protocol = [
     tool('context-search', 'Search your own historical messages for literal text.', searchContextSchema),
     tool('context-compact', 'Compact older exchanges while retaining originals.', compactOptionsSchema),
     tool(
+        'call',
+        'Execute one granted ability tool by name with its args. See ability_tools for schemas.',
+        batchStepSchema,
+    ),
+    tool(
+        'call-batch',
+        'Execute up to 20 ability tools in order. Each entry takes the same name and args as call. Stops on error by default.',
+        batchSchema,
+    ),
+    tool(
         'batch',
-        'Execute multiple syscalls or tools in order within one tool call. ' +
+        'Execute multiple syscalls in order within one tool call. ' +
             'Example (read the first and last line of a file view): ' +
             '{"calls":[{"name":"view-read","args":{"call_id":"<call_id>","line":1,"max_lines":1}},' +
             '{"name":"view-read","args":{"call_id":"<call_id>","line":350,"max_lines":1}}]}.',
@@ -80,7 +93,7 @@ export const protocol = [
     ),
     tool(
         'spawn',
-        'Delegate work with selected context and grants. Optional fork creates a workspace.',
+        'Delegate work with selected context and grants. Children inherit the caller’s workspace.',
         assignmentSchema,
     ),
     tool('kill', 'Cancel a direct child and its descendants.', tid),
@@ -112,27 +125,12 @@ export const protocol = [
     ),
 ]
 
-/** Lists the workspace operations whose execution requires kernel ownership. */
-export const kernelTools = [
+/** Lists the task operations whose execution requires kernel ownership. */
+export const kernelSyscalls = [
     tool(
         'knowledge-update',
         'Edit WORKSPACE.md by revision. Range uses [start,end) byte offsets. Subject to context.view byte/line limits.',
         z.strictObject(textEditFields),
-    ),
-    tool('workspace-list', 'List workspaces.', empty),
-    tool('workspace-create', 'Create an empty workspace.', workspace),
-    tool('workspace-fork', 'Fork this workspace.', workspace),
-    tool(
-        'workspace-merge',
-        'Merge a fork. Supply both reviewed revisions to approve knowledge changes.',
-        workspace
-            .extend({ source: str.optional(), destination: str.optional() })
-            .refine((a) => (a.source === undefined) === (a.destination === undefined)),
-    ),
-    tool(
-        'fork-knowledge',
-        'Read one fork knowledge page. Set include_revision for the full hash before merging.',
-        read.extend({ id: workspaceId }),
     ),
     tool('todos', 'Inspect your private task checklist.', empty),
 ]

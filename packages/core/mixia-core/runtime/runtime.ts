@@ -19,7 +19,7 @@ import {
 import type { Turn, Message } from '../contracts.js'
 import { createRegistry } from '../task/registry.js'
 import { createStorage } from '../workspace/store.js'
-import { createWorkspaceCalls } from '../syscall/workspaces.js'
+import { createKnowledgeCalls } from '../syscall/knowledge.js'
 import { createEvents } from '../event/stream.js'
 import { createCatalog } from '../ability/catalog.js'
 import { createAccess } from '../ability/access.js'
@@ -71,7 +71,7 @@ export async function createRuntime(input: Options) {
         services(options.context, manual, removeHistory),
         storage.locks.dependencies,
     )
-    const { call, fork, ownsFork } = createWorkspaceCalls(storage, access.call, viewPolicy)
+    const call = createKnowledgeCalls(storage, access.call, viewPolicy)
     const execute = createExecutor(options)
     const engine = createEngine(
         reg,
@@ -85,12 +85,12 @@ export async function createRuntime(input: Options) {
             })),
         storage.locks.dependencies,
         {
-            prepare: prepare(access, fork),
+            prepare: prepare(access),
             /** Confirm delegated leaves still belong to the parent just before registration. */
             authorize: (parent, assignment) =>
                 access.delegate(parent, assignment.preset, assignment.abilities ?? []),
             infer,
-            call: createViewCalls(options, storage, ownsFork, createContextCalls(options, manual, call)),
+            call: createViewCalls(options, storage, createContextCalls(options, manual, call)),
             /** Release every lock owned by a finishing task. */
             release: (s) => storage.locks.release(s.task.tid),
         },

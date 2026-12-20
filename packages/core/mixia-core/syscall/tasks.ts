@@ -41,6 +41,10 @@ export function createTaskCalls(
         s.todos = s.todos.map((item) => (accepted.has(item.tid) ? { ...item, done: true } : item))
     }
     const calls: Record<string, (s: State, a: Args) => unknown> = {
+        /** Return a detached copy of the coordinating kernel's checklist. */
+        todos(s) {
+            return structuredClone(s.todos)
+        },
         /** Delegate a child and track the new work item for a kernel. */
         async spawn(s, a) {
             const child = await spawn(validate(assignmentSchema, a, 'spawn'), s)

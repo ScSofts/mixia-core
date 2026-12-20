@@ -1,7 +1,7 @@
 import { check, uuid } from '../common.js'
 import type { Message, Args } from '../contracts.js'
 import type { Action } from '../message/model.js'
-import { parseCall } from '../model/protocol.js'
+import { parseCall } from '../syscall/registry.js'
 import type { Registry, State } from '../task/registry.js'
 import type { createTaskCalls } from '../syscall/tasks.js'
 import { isViewCall } from '../syscall/view.js'
@@ -14,6 +14,13 @@ type TaskCalls = ReturnType<typeof createTaskCalls>
 
 /** Routes validated model operations outside the built-in task syscalls. */
 export type Call = (s: State, name: string, args: Args) => unknown
+
+/** Keep the requested name for feedback while routing ability steps through call. */
+interface BatchStep {
+    name: string
+    action: string
+    args: Args
+}
 
 interface BatchItem {
     index: number
@@ -36,15 +43,16 @@ export function createDispatcher(
         const { signal } = s.controller
         signal.throwIfAborted()
         delete s.resultGrants
-        const args = parseCall(name, rawArgs)
+        const args = parseCall(name, rawArgs, !!s.task.parent_tid)
         reg.transition(s, 'waiting')
         const raw = await (Object.hasOwn(sys.calls, name) ? sys.calls[name]!(s, args) : call(s, name, args))
         signal.throwIfAborted()
         const grants = s.resultGrants ?? []
         const value = raw ?? 'ok'
+        const source = name === 'call' ? String(args.name) : name
         const bounded = isViewCall(name)
             ? value
-            : limitToolResult(s.views, callId, name, grants, value, viewPolicy)
+            : limitToolResult(s.views, callId, source, grants, value, viewPolicy)
         return { bounded, grants }
     }
 
@@ -52,14 +60,17 @@ export function createDispatcher(
     async function runBatchStep(
         s: State,
         index: number,
-        step: { name: string; args?: Args },
+        step: BatchStep,
         grants: Set<string>,
     ): Promise<BatchItem> {
         const callId = uuid()
         try {
-            check(step.name !== 'batch', 'Nested batch calls are not allowed')
-            check(step.name !== 'context-read', 'context-read cannot run inside batch')
-            const outcome = await invoke(s, callId, step.name, step.args ?? {})
+            check(
+                step.action !== 'batch' && step.action !== 'call-batch',
+                'Nested batch calls are not allowed',
+            )
+            check(step.action !== 'context-read', 'context-read cannot run inside batch')
+            const outcome = await invoke(s, callId, step.action, step.args)
             outcome.grants.forEach((grant) => grants.add(grant))
             return { index, name: step.name, call_id: callId, success: true, result: outcome.bounded }
         } catch (error) {
@@ -73,7 +84,7 @@ export function createDispatcher(
     function executeStep(
         s: State,
         index: number,
-        step: { name: string; args?: Args },
+        step: BatchStep,
         grants: Set<string>,
         halted: boolean,
     ): Promise<BatchItem> {
@@ -90,7 +101,7 @@ export function createDispatcher(
     }
 
     /** Execute an ordered batch of syscalls under one tool call and union required grants. */
-    async function executeBatch(s: State, args: Args) {
+    async function executeBatch(s: State, args: Args, abilities: boolean) {
         const parsed = batchSchema.parse(args)
         const stopOnError = parsed.stop_on_error ?? true
         const grants = new Set<string>()
@@ -98,7 +109,10 @@ export function createDispatcher(
         let halted = false
         for (const [index, step] of parsed.calls.entries()) {
             s.controller.signal.throwIfAborted()
-            const item = await executeStep(s, index, step, grants, halted)
+            const request = abilities
+                ? { name: step.name, action: 'call', args: step }
+                : { name: step.name, action: step.name, args: step.args ?? {} }
+            const item = await executeStep(s, index, request, grants, halted)
             results.push(item)
             halted = halted || (stopOnError && !item.success)
         }
@@ -110,17 +124,20 @@ export function createDispatcher(
     async function run(s: State, parent: Message, action: Action) {
         const { signal } = s.controller
         const { name } = action
+        const batch = name === 'batch' || name === 'call-batch'
         signal.throwIfAborted()
         delete s.resultGrants
         try {
-            const raw =
-                name === 'batch'
-                    ? await executeBatch(s, parseCall(name, action.arguments))
-                    : (await invoke(s, action.call_id, name, action.arguments)).bounded
-            const bounded =
-                name === 'batch'
-                    ? limitToolResult(s.views, action.call_id, name, s.resultGrants ?? [], raw, viewPolicy)
-                    : raw
+            const raw = batch
+                ? await executeBatch(
+                      s,
+                      parseCall(name, action.arguments, !!s.task.parent_tid),
+                      name === 'call-batch',
+                  )
+                : (await invoke(s, action.call_id, name, action.arguments)).bounded
+            const bounded = batch
+                ? limitToolResult(s.views, action.call_id, name, s.resultGrants ?? [], raw, viewPolicy)
+                : raw
             recordResult(s, parent, action, bounded)
         } catch (error) {
             signal.throwIfAborted()

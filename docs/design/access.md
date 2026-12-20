@@ -142,8 +142,16 @@ general access to global storage. Users and agents honor the same locks.
 
 ### 7.3 Workspace operations
 
-The host can list and create workspaces. Kernels can fork a workspace and merge
-their own forks. Global storage remains independent of snapshots and merges.
+Only the user manages workspaces through the [runtime API](../api.md). The daemon
+forwards requests to the supervised runtime, which handles storage, locking and
+lineage. Global storage remains independent of snapshots and merges.
+
+A syscall acts on the calling task, its permitted relatives or its assigned
+resources. Even a kernel cannot list, create, fork or merge workspaces, inspect
+another workspace's knowledge or choose a different workspace for a child.
+To run isolated work, use `workspace.fork` and start a kernel in the destination.
+Any future ability for delegated administration must check its grant and call
+the runtime API. It must not add a syscall or access storage management directly.
 
 ### 7.4 Fork
 
@@ -239,7 +247,7 @@ absolute paths, and escapes through filesystem links.
   `max_lines`/`max_bytes`), `view-search` (literal search), and `view-match`
   (line-scoped regex match). Every `view-*` call enforces task isolation and
   rechecks revoked grants.
-- `fs.read`, `knowledge-read` and `fork-knowledge` return one bounded initial page
+- `fs.read` and `knowledge-read` return one bounded initial page
   while binding the returned `call_id` to the entire file at the stat version observed
   when the view was created. Both byte and line limits apply to returned output without
   restricting the underlying view. While `truncated`, agents may pass `next` as

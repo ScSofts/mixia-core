@@ -8,13 +8,12 @@ export const contextItemSchema = z.union([
     z.strictObject({ type: z.literal('artifact'), id: nonempty }),
 ])
 
-/** Validate task input before a worker is selected or a workspace is forked. */
+/** Validate task input before a worker is selected. */
 export const assignmentSchema = z.strictObject({
     preset: identifier.describe('Choose a worker by name or ID from the worker list.'),
     prompt: nonempty,
     abilities: stringsSchema.optional(),
     context: z.array(contextItemSchema).optional(),
-    fork: workspaceId.optional(),
 })
 
 /** Require a summary with explicit artifact, verification and outstanding issue lists. */

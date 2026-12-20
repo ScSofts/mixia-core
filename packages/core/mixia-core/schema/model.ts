@@ -27,7 +27,7 @@ export const responseSchema = z.strictObject({
     usage: z.strictObject({ tokens: offsetSchema, cost: z.number().nonnegative().optional() }).optional(),
 })
 
-/** Validate one sub-call entry inside a batch syscall. */
+/** Validate one call envelope or an entry in either batch form. */
 export const batchStepSchema = z.strictObject({
     name: nonempty,
     args: argsSchema.optional(),

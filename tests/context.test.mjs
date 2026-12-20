@@ -86,7 +86,7 @@ test('worker and ability recall stay scoped and honor revoked grants', async (t)
                 return parent(task, messages, results)
             }
             if (task.rounds === 1) {
-                return call('probe.read')
+                return call('call', { name: 'probe.read' })
             }
             if (task.rounds === 2) {
                 assert.equal(results[0].result, 'protected value')

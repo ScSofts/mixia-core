@@ -1,3 +1,4 @@
+import { batchStepSchema } from '../schema/model.js'
 import type { Catalog } from './catalog.js'
 import type { Dependencies } from '../scheduler/dependencies.js'
 import type { Registry, State } from '../task/registry.js'
@@ -49,8 +50,12 @@ export function createAccess(
                 return modify(s, args, false)
             case 'ability-decide':
                 return decide(string(args.id), args.approve, s)
+            case 'call': {
+                const step = batchStepSchema.parse(args)
+                return run(s, step.name, step.args ?? {})
+            }
             default:
-                return run(s, name, args)
+                throw new Error('Unhandled syscall ' + name)
         }
     }
     return { delegate, change, decide, requests, call }

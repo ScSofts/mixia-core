@@ -6,6 +6,7 @@
 - Keep the runtime independent of providers, packs and interfaces. Use typed factories and inject trusted extensions through core contracts.
 - Keep Mixia headless. Reserve server stdout for the JSON-RPC 2.0 (JSON Lines) protocol in docs/api.md. Clients own presentation.
 - Enforce task ownership, ability checks, path isolation and cancellation in runtime code. Never rely on prompts for enforcement.
+- Register only task-scoped primitives as syscalls. Route pack tools through `call` and `call-batch`. Keep workspace administration in the user-facing runtime API, including listing, creating, forking and merging. Never expose it through kernel tools, batch steps or spawn options. Any future delegated access must use an explicitly authorized ability calling the API. Review the syscall inventory test whenever adding a primitive.
 - Keep task conversations private. Publish only operational metadata and submitted results.
 - Follow `docs/plan.md` for scenarios.
 - Leave backup/legacy independent of this implementation.

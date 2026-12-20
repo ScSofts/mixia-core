@@ -228,7 +228,7 @@ These defaults record proposed choices for implementation details left open duri
 | Package management | Yarn workspaces | Yarn workspaces |
 | Runtime | Node.js | Headless Node.js core with separate daemon supervision |
 | Task identifiers | UUIDv7 | UUIDv7 |
-| Worker workspace | Parent workspace unless explicitly forked | Parent workspace unless explicitly forked |
+| Worker workspace | Parent workspace | Parent workspace |
 | Kernel coordination | Shared files and independent task trees | Shared files and independent task trees |
 | Workspace storage | Local filesystem | Independent Git repository per regular workspace |
 | Workspace fork | Directory snapshot copy | Linked `git worktree` branch |
