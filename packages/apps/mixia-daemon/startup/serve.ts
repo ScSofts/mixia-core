@@ -39,12 +39,20 @@ export async function runDaemon(directory: string) {
     warnRemote(network.host, Boolean(network.tls))
     const release = await acquireDaemonLease(paths.daemonDir)
     const controller = new AbortController()
+    let fatalHandled = false
     /** Route foreground termination signals through the same drain as the stop command. */
     const stop = () => controller.abort()
-    /** Persist fatal unhandled daemon exceptions before aborting so detached failures are diagnosable. */
+    /** Persist fatal unhandled daemon exceptions, force non-zero exit and bound shutdown hang. */
     function onFatal(kind: string, error: unknown) {
+        process.exitCode = 1
+        if (fatalHandled) {
+            return
+        }
+        fatalHandled = true
         const message = error instanceof Error ? error.message : String(error)
         daemon.logger.daemon('error', 'daemon', `${kind}: ${message}`, { code: 'INTERNAL' })
+        const timer = setTimeout(() => process.exit(1), 5_000)
+        timer.unref()
         controller.abort()
     }
     /** Record uncaught exceptions before shutting down. */

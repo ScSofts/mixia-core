@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { URL } from 'node:url'
@@ -179,4 +179,49 @@ test('daemon stores daemon, kernel and worker logs by category and serves daemon
     assert.ok((await readdir(join(dir, 'logs', 'daemon'))).includes('daemon.log'))
     assert.ok((await readdir(join(dir, 'logs', 'kernels'))).includes('kernels.log'))
     assert.ok((await readdir(join(dir, 'logs', 'workers'))).includes('workers.log'))
+})
+
+test('log store reports write failures, heals deleted directories and reads multi-chunk UTF-8 logs', async (t) => {
+    const logsDir = join(temporaryDirectory(t), 'logs')
+    const store = createLogStore(logsDir, { level: 'info', max_file_bytes: 512 * 1024, max_files: 3 })
+
+    store.daemon('info', 'heal', 'before-delete')
+    await store.flush()
+    assert.equal(store.stats().failed_writes, 0)
+
+    await rm(join(logsDir, 'daemon'), { recursive: true, force: true })
+    store.daemon('info', 'heal', 'after-delete')
+    await store.flush()
+    assert.equal(store.stats().failed_writes, 0)
+
+    const blocker = join(logsDir, 'workers', 'workers.log')
+    await mkdir(blocker, { recursive: true })
+    store.write({
+        time: Date.now(),
+        level: 'error',
+        category: 'workers',
+        source: 'worker',
+        message: 'blocked-by-directory',
+    })
+    await store.flush()
+    assert.equal(store.stats().failed_writes, 1)
+    assert.equal(typeof store.stats().last_error, 'string')
+    await rm(blocker, { recursive: true, force: true })
+
+    const utf8Filler = '日志🚀'.repeat(40)
+    const baseTime = Date.now() + 1_000
+    for (let index = 0; index < 320; index++) {
+        store.daemon('info', 'chunk-test', `msg-${index} ${utf8Filler}`, {
+            time: baseTime + index,
+            data: { index },
+        })
+    }
+    await store.flush()
+
+    const page = await readLogEntries(logsDir, { category: 'daemon', source: 'chunk-test', limit: 25 })
+    assert.equal(page.truncated, true)
+    assert.equal(page.entries.length, 25)
+    assert.equal(page.entries[0].data.index, 295)
+    assert.equal(page.entries.at(-1).data.index, 319)
+    assert.ok(page.entries[0].message.includes('日志🚀'))
 })

@@ -24,6 +24,7 @@ export function runningStatus(daemon: MixiaDaemon) {
         url: daemon.gateway.address()?.url,
         ...daemon.supervisor.status(),
         connected_clients: daemon.gateway.hub.count(),
+        logging: daemon.logger.stats(),
     }
 }
 

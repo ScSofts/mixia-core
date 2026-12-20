@@ -3,11 +3,11 @@
 `mixia-daemon` is the direct local management process hosting `mixia-core` and supervising dedicated kernel processes and reusable pooled worker processes:
 
 - **Home initialization (`init`)** generates TOML from validated runtime settings and worker presets, installs editable starter files, and creates the private daemon directory. Repeating initialization preserves existing files.
-- **Direct runtime, kernel & worker process management**: By default (`mode: "direct"`), the daemon embeds `mixia-core` directly without spawning an intermediate `mixia-cli` process, directly managing dedicated `kernel.js` processes and reusable pooled `worker.js` processes whose context and ability permissions are replaced on each task assignment. Explicitly registered external core targets remain supported over `mixia-rpc` stdio.
+- **Direct runtime, kernel & worker process management**: By default (`mode: "direct"`), the daemon embeds `mixia-core` directly without spawning an intermediate `mixia-cli` process, directly managing dedicated `kernel.js` processes and reusable pooled `worker.js` processes whose context and ability permissions are replaced on each task assignment. In direct mode, `mixia-core` shares the daemon process and event loop (while agent loops and inference run in isolated child processes), so daemon-level crash/hang restarts rely on an external process manager (e.g., `systemd` or `launchd`). Explicitly registered `external` core targets remain supported over `mixia-rpc` stdio when in-daemon core process isolation and automatic restarts are desired.
 - **Graceful drain & safe recovery**: Drains active kernels and shuts down all kernel and idle worker child processes on restart, shutdown, or version switch. Runs pre-spawn and post-start reconcilers (stale `.cli.pid` cleanup and interrupted-session discovery) and **never replays interrupted side effects automatically**—clients inspect `daemon.recovery.list` and explicitly call `session.resume`.
-- **Core version registry & atomic switching**: Tracks the active target (`local` direct runtime by default, plus optional registered external targets) in `versions.json` with automatic rollback on startup failure.
+- **Core version registry & atomic switching**: Tracks the active target (`local` direct runtime by default, plus optional registered external targets) in `versions.json` with automatic rollback on startup failure. Overwriting or removing the active or currently running version ID is rejected with `BUSY`.
 - **Model settings** live in [`$DATA_DIR/config.toml`](configuration.md#model-provider). The daemon reads configuration on startup or `daemon.restart` and forwards provider settings privately via IPC to kernel and worker processes.
-- **Centralized size-bounded logging (`$DATA_DIR/logs/`)**: All daemon, kernel and worker logs are written exclusively by the daemon into category directories (`logs/daemon/`, `logs/kernels/`, `logs/workers/`) as redacted JSON Lines. Kernel and worker processes forward structured IPC logs and `stderr` to the daemon. Configured under `[logging]` in `daemon.toml` (default `level = "info"`, `max_file_bytes = 10485760` / 10 MiB, `max_files = 3` retaining `.log`, `.log.1`, `.log.2` and deleting the oldest file when rotating).
+- **Centralized size-bounded operational logging (`$DATA_DIR/logs/`)**: All daemon, kernel and worker operational logs are written exclusively by the daemon into category directories (`logs/daemon/`, `logs/kernels/`, `logs/workers/`) as redacted JSON Lines. Kernel and worker processes forward structured IPC logs and `stderr` to the daemon. Configured under `[logging]` in `daemon.toml` (default `level = "info"`, `max_file_bytes = 10485760` / 10 MiB, `max_files = 3` retaining `.log`, `.log.1`, `.log.2` and deleting the oldest file when rotating). Logging is best-effort so disk write errors never crash active tasks; write failures increment `logging.failed_writes` in `daemon.status` and emit rate-limited stderr warnings (it is not a durable audit log).
 - **Authenticated multi-client HTTP + WebSocket JSON-RPC 2.0 gateway**: Supports concurrent clients with isolated request ID spaces, bearer authentication, single-use WebSocket tickets, live `runtime.event` and `daemon.event` push fan-out, subscription filtering, and slow-client eviction.
 
 ## Quick Start
@@ -88,11 +88,11 @@ mixia-daemon bearer token file: /home/sam/mixia/.mixia/daemon/auth.token
 gateway and the local management channel are ready. This is an excerpt of the startup record.
 
 ```json
-{"running":true,"pid":10272,"url":"http://127.0.0.1:4789","home":"/home/sam/mixia/.mixia","state":"ready","core_pid":14428}
+{"running":true,"pid":10272,"url":"http://127.0.0.1:4789","home":"/home/sam/mixia/.mixia","state":"ready","mode":"direct","core_pid":10272}
 ```
 
 **Inspect the running daemon** with `yarn daemon status`. The complete record includes the most recent
-core heartbeat. Use `url` to connect, especially when `network.port = 0`.
+core heartbeat and operational log write health. Use `url` to connect, especially when `network.port = 0`.
 
 ```json
 {
@@ -101,9 +101,10 @@ core heartbeat. Use `url` to connect, especially when `network.port = 0`.
   "pid": 10272,
   "url": "http://127.0.0.1:4789",
   "state": "ready",
+  "mode": "direct",
   "active_version": "local",
   "running_version": "local",
-  "core_pid": 14428,
+  "core_pid": 10272,
   "daemon_uptime_ms": 1744,
   "core_uptime_ms": 1739,
   "last_heartbeat": {
@@ -118,7 +119,11 @@ core heartbeat. Use `url` to connect, especially when `network.port = 0`.
   "crashes_in_window": 0,
   "circuit_open": false,
   "recoverable_sessions": 0,
-  "connected_clients": 0
+  "connected_clients": 0,
+  "logging": {
+    "failed_writes": 0,
+    "last_error": null
+  }
 }
 ```
 
@@ -126,7 +131,7 @@ core heartbeat. Use `url` to connect, especially when `network.port = 0`.
 Reconnect clients using the returned URL. If configuration validation fails, the existing daemon keeps running.
 
 ```json
-{"running":true,"pid":29292,"url":"http://127.0.0.1:4789","home":"/home/sam/mixia/.mixia","state":"ready","core_pid":19344}
+{"running":true,"pid":29292,"url":"http://127.0.0.1:4789","home":"/home/sam/mixia/.mixia","state":"ready","mode":"direct","core_pid":29292}
 ```
 
 **Stop** with `yarn daemon stop`. After the lease is released, both `stop` and a subsequent
@@ -165,7 +170,7 @@ The daemon commits updates to `state.json` and `versions.json` in order within e
 
 ## Security & Authentication
 
-- **Loopback by default**: Binds to `127.0.0.1:4789`. Binding to any non-loopback host is rejected at startup unless `network.allow_remote = true` is explicitly configured.
+- **Loopback by default**: Binds to `127.0.0.1:4789`. Mixia daemon is designed as a local-first management service; binding to a non-loopback host is rejected at startup unless `network.allow_remote = true` is explicitly configured. If remote access is required, expose Mixia behind a reverse proxy (such as nginx) or a dedicated BFF that owns external authentication and TLS termination—exposing the daemon port directly to a public network is at the operator's own risk.
 - **Mandatory bearer token**: Loaded from `MIXIA_DAEMON_TOKEN` or `$DATA_DIR/daemon/auth.token` (minimum 32 characters), verified in constant time (`SHA-256` + `timingSafeEqual`).
 - **Optional native TLS**: Configure `[network.tls]` with `cert` and `key` PEM paths for HTTPS/WSS. Binding remotely without TLS logs a warning advising a TLS reverse proxy.
 - **Single-use WebSocket tickets**: Browser clients obtain a 30-second single-use ticket via `POST /v1/ws-ticket` (using `Authorization: Bearer <token>`) and connect to `GET /v1/ws?ticket=<ticket>`. Non-browser WebSocket clients may pass `Authorization: Bearer <token>` directly on upgrade.

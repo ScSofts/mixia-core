@@ -19,6 +19,12 @@ export interface LogStoreConfig {
     max_files: number
 }
 
+/** Operational health counters reported by the daemon rotating log store. */
+export interface LogStoreStats {
+    failed_writes: number
+    last_error: string | null
+}
+
 /** Centralized daemon logger storing daemon, kernel and worker logs under $DATA_DIR/logs/. */
 export interface DaemonLogger {
     /** Persist one structured entry into its category log directory with automatic size rotation. */
@@ -29,6 +35,8 @@ export interface DaemonLogger {
     flush(): Promise<void>
     /** Read filtered recent entries from disk after flushing pending writes. */
     read(query?: LogQuery): Promise<LogReadResult>
+    /** Report operational write-failure counters without throwing. */
+    stats(): LogStoreStats
 }
 
 /** Delete a log file if present, ignoring ENOENT when older rotated generations do not exist. */
@@ -107,6 +115,13 @@ export async function ensureLogDirectories(logsDir: string) {
     )
 }
 
+const FAILURE_WARNING_INTERVAL_MS = 30_000
+
+/** Check whether an unknown filesystem error represents a missing file or directory. */
+function isNotFoundError(error: unknown): boolean {
+    return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+}
+
 /**
  * Create the daemon's centralized rotating category logger.
  * Writes are serialized per category, secrets are redacted before disk I/O, and
@@ -118,13 +133,18 @@ export function createLogStore(logsDir: string, config: LogStoreConfig): DaemonL
     const queues = Object.fromEntries(
         LOG_CATEGORIES.map((category) => [category, createSerializer()]),
     ) as Record<LogCategory, ReturnType<typeof createSerializer>>
+    let failedWrites = 0
+    let lastError: string | null = null
+    let lastWarnAt = 0
 
-    /** Append one serialized log line to its category file, rotating first when size cap is hit. */
-    async function appendCategory(category: LogCategory, line: string) {
-        if (!ready.has(category)) {
-            await mkdir(join(logsDir, category), { recursive: true, mode: 0o700 })
-            ready.add(category)
-        }
+    /** Ensure a single category directory exists and mark it ready for direct appends. */
+    async function ensureCategoryDir(category: LogCategory) {
+        await mkdir(join(logsDir, category), { recursive: true, mode: 0o700 })
+        ready.add(category)
+    }
+
+    /** Append a line to the active category file, rotating first when size cap is hit. */
+    async function writeActiveFile(category: LogCategory, line: string) {
         const active = categoryLogFile(logsDir, category, 0)
         const incoming = Buffer.byteLength(line, 'utf8')
         const current = await fileSize(active)
@@ -134,13 +154,47 @@ export function createLogStore(logsDir: string, config: LogStoreConfig): DaemonL
         await appendFile(active, line, { encoding: 'utf8', mode: 0o600 })
     }
 
+    /** Append one serialized log line to its category file, recreating deleted directories once. */
+    async function appendCategory(category: LogCategory, line: string) {
+        if (!ready.has(category)) {
+            await ensureCategoryDir(category)
+        }
+        try {
+            await writeActiveFile(category, line)
+        } catch (error) {
+            ready.delete(category)
+            if (!isNotFoundError(error)) {
+                throw error
+            }
+            await ensureCategoryDir(category)
+            await writeActiveFile(category, line)
+        }
+    }
+
+    /** Track failed operational log writes and emit a rate-limited stderr diagnostic. */
+    function recordWriteFailure(category: LogCategory, error: unknown) {
+        failedWrites += 1
+        const message = error instanceof Error ? error.message : String(error)
+        lastError = redactLogText(message, 256)
+        const now = Date.now()
+        if (now - lastWarnAt < FAILURE_WARNING_INTERVAL_MS) {
+            return
+        }
+        lastWarnAt = now
+        console.error(
+            `mixia-daemon: operational log write failed for "${category}" (${failedWrites} failed): ${lastError}`,
+        )
+    }
+
     /** Enqueue one structured log entry if it meets the configured severity threshold. */
     function write(entry: RuntimeLogEntry) {
         if (LOG_LEVEL_RANK[entry.level] < minRank) {
             return
         }
         const line = serializeEntry(entry, config.max_file_bytes)
-        void queues[entry.category](() => appendCategory(entry.category, line)).catch(() => undefined)
+        void queues[entry.category](() => appendCategory(entry.category, line)).catch((error) =>
+            recordWriteFailure(entry.category, error),
+        )
     }
 
     /** Convenience helper for daemon-owned lifecycle, gateway and supervisor log records. */
@@ -167,5 +221,10 @@ export function createLogStore(logsDir: string, config: LogStoreConfig): DaemonL
         return readLogEntries(logsDir, query)
     }
 
-    return { write, daemon, flush, read }
+    /** Return current write-failure telemetry for daemon.status and diagnostics. */
+    function stats(): LogStoreStats {
+        return { failed_writes: failedWrites, last_error: lastError }
+    }
+
+    return { write, daemon, flush, read, stats }
 }

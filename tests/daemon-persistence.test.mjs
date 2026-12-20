@@ -57,6 +57,8 @@ test('overlapping registry edits validate against earlier commits and persist th
         registry.register({ id: 'v3', entry }),
         registry.setActive('v2'),
         assert.rejects(registry.remove('v2'), { code: 'BUSY' }),
+        assert.rejects(registry.register({ id: 'v2', entry }), { code: 'BUSY' }),
+        assert.rejects(registry.register({ id: 'v3', entry }, 'v3'), { code: 'BUSY' }),
         registry.setActive('v3'),
         registry.remove('v2'),
     ])

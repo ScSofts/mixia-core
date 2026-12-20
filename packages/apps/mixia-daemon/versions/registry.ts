@@ -59,8 +59,8 @@ export interface VersionRegistry {
     active(): CoreVersionTarget
     /** Look up one registered target by ID or throw NOT_FOUND. */
     get(id: string): CoreVersionTarget
-    /** Validate and atomically register a new target in versions.json. */
-    register(input: RegisterVersionInput): Promise<CoreVersionTarget>
+    /** Validate and atomically register a target in versions.json, rejecting active/running overwrites. */
+    register(input: RegisterVersionInput, runningId?: string): Promise<CoreVersionTarget>
     /** Remove an inactive target from versions.json, rejecting active or running targets. */
     remove(id: string, runningId?: string): Promise<void>
     /** Atomically persist a new active version pointer after health verification. */
@@ -141,8 +141,10 @@ export async function createVersionRegistry(
     }
 
     /** Reserve the registration's position before checking the entry on disk. */
-    function register(input: RegisterVersionInput): Promise<CoreVersionTarget> {
+    function register(input: RegisterVersionInput, runningId?: string): Promise<CoreVersionTarget> {
         return store.update(async (current) => {
+            checkRpc(input.id !== current.active, 'Cannot overwrite the active core version', 'BUSY')
+            checkRpc(input.id !== runningId, 'Cannot overwrite the currently running core version', 'BUSY')
             const target = await validateTarget(input)
             const targets = { ...current.targets, [target.id]: target }
             return { state: { ...current, targets }, result: structuredClone(target) }

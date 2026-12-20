@@ -99,8 +99,12 @@ export async function launchDirectCore(options: DirectCoreOptions): Promise<Mana
         if (closed) {
             throw rpcError('CORE_UNAVAILABLE', 'Direct runtime is closed', -32000)
         }
+        if (callOptions?.signal?.aborted) {
+            throw rpcError('CANCELLED', 'Request cancelled')
+        }
         try {
             const pending = Promise.resolve(activeApi.dispatch(method, params)) as Promise<T>
+            pending.catch(() => undefined)
             return await raceAbort(pending, callOptions?.signal)
         } catch (error) {
             throw fromRpcError(failure(error))

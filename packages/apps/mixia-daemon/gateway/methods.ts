@@ -55,6 +55,7 @@ export function createDaemonRouter(deps: DaemonMethodDependencies) {
             return {
                 ...deps.supervisor.status(),
                 connected_clients: deps.clientCount(),
+                logging: deps.logger?.stats() ?? { failed_writes: 0, last_error: null },
             }
         },
         /** Gracefully drain and restart the supervised mixia-cli process. */
@@ -89,7 +90,7 @@ export function createDaemonRouter(deps: DaemonMethodDependencies) {
         /** Register a validated core launch target in versions.json. */
         'daemon.version.register': (params) => {
             const input = parseParams(registerParam, params)
-            return deps.registry.register(input)
+            return deps.registry.register(input, deps.supervisor.runningVersionId())
         },
         /** Remove an inactive core version target from versions.json. */
         'daemon.version.remove': async (params) => {

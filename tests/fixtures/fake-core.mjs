@@ -19,6 +19,7 @@ if (failStartup) {
 const statePath = join(dataDir, 'fake-core-sessions.json')
 const startedAt = Date.now()
 let hangHeartbeat = false
+let cancelledSlow = 0
 let peer
 
 /** Read persisted fake sessions from the test data directory. */
@@ -108,10 +109,18 @@ const handlers = {
         openai: process.env.OPENAI_API_KEY ?? null,
         chatKey: process.env.MIXIA_CHAT_KEY ?? null,
         daemonToken: process.env.MIXIA_DAEMON_TOKEN ?? null,
+        cancelled: cancelledSlow,
     }),
     /** Delay by params.ms and echo params.tag to exercise concurrency and cancellation. */
     'test.slow': async (params, context) => {
-        await waitAbortable(Number(params.ms ?? 30), context.signal)
+        try {
+            await waitAbortable(Number(params.ms ?? 30), context.signal)
+        } catch (error) {
+            if (context.signal.aborted) {
+                cancelledSlow += 1
+            }
+            throw error
+        }
         return { tag: params.tag ?? null, version: versionTag }
     },
     /** Cause subsequent server.heartbeat calls to hang indefinitely. */

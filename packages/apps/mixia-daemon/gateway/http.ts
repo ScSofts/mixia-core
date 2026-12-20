@@ -10,6 +10,7 @@ import type { Supervisor } from '../supervisor/supervisor.js'
 import type { RecoveryStore } from '../supervisor/recovery.js'
 import type { VersionRegistry } from '../versions/registry.js'
 import { createEventHub, type EventHub } from './events.js'
+import { readBoundedBody, writeJson } from './io.js'
 import { createDaemonRouter } from './methods.js'
 import { attachWebSocketGateway } from './ws.js'
 
@@ -33,51 +34,6 @@ export interface DaemonGateway {
     address(): { host: string; port: number; protocol: 'http' | 'https'; url: string } | null
     /** Event broadcast hub wired to supervisor notifications. */
     readonly hub: EventHub
-}
-
-/** Write a JSON HTTP response with strict non-caching and content-type security headers. */
-function writeJson(res: ServerResponse, status: number, payload: unknown) {
-    const body = JSON.stringify(payload)
-    res.writeHead(status, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Content-Length': Buffer.byteLength(body, 'utf8'),
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-    })
-    res.end(body)
-}
-
-/** Read a bounded UTF-8 HTTP request body, rejecting payloads exceeding maxBytes with 413. */
-function readBoundedBody(req: IncomingMessage, maxBytes: number): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-        const chunks: Buffer[] = []
-        let size = 0
-        let exceeded = false
-
-        req.on('data', (chunk: Buffer) => {
-            if (exceeded) {
-                return
-            }
-            size += chunk.length
-            if (size > maxBytes) {
-                exceeded = true
-                req.destroy()
-                reject(Object.assign(new Error('Payload too large'), { httpStatus: 413 }))
-                return
-            }
-            chunks.push(chunk)
-        })
-        req.once('end', () => {
-            if (!exceeded) {
-                resolve(Buffer.concat(chunks, size).toString('utf8'))
-            }
-        })
-        req.once('error', (error) => {
-            if (!exceeded) {
-                reject(error)
-            }
-        })
-    })
 }
 
 /** Format a host string for URL display, bracketing IPv6 literals when needed. */
@@ -109,8 +65,14 @@ export async function createGateway(options: GatewayOptions): Promise<DaemonGate
         try {
             body = await readBoundedBody(req, options.network.max_body_bytes)
         } catch (error) {
+            if (res.destroyed || res.writableEnded) {
+                return
+            }
             const status = (error as { httpStatus?: number }).httpStatus ?? 400
             writeJson(res, status, { error: status === 413 ? 'Payload too large' : 'Invalid request body' })
+            return
+        }
+        if (res.destroyed || res.writableEnded) {
             return
         }
         let reply: RpcWireMessage | undefined
@@ -121,13 +83,22 @@ export async function createGateway(options: GatewayOptions): Promise<DaemonGate
                 reply = message
             },
         })
-        req.once('close', () => {
+        /** Abort in-flight RPC calls when the HTTP response closes before finishing. */
+        function onClose() {
             if (!res.writableEnded) {
                 dispatcher.abortAll()
             }
-        })
-        dispatcher.receive(body)
-        await dispatcher.settle()
+        }
+        res.once('close', onClose)
+        try {
+            dispatcher.receive(body)
+            await dispatcher.settle()
+        } finally {
+            res.off('close', onClose)
+        }
+        if (res.destroyed || res.writableEnded) {
+            return
+        }
         if (reply === undefined) {
             res.writeHead(204, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
             res.end()
@@ -233,12 +204,14 @@ export async function createGateway(options: GatewayOptions): Promise<DaemonGate
         )
     }
 
-    /** Close WebSocket clients first, then stop accepting new HTTP connections. */
+    /** Close WebSocket clients first, then stop accepting new HTTP connections and drop idle sockets. */
     async function close() {
         await wsGateway.close()
-        await new Promise<void>((resolve) => {
+        const closing = new Promise<void>((resolve) => {
             server.close(() => resolve())
         })
+        server.closeIdleConnections?.()
+        await closing
         bound = null
     }
 

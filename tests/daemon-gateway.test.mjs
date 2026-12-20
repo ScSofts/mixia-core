@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import process from 'node:process'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, URL } from 'node:url'
 import WebSocket from 'ws'
 import { createDaemon, initializeHome, loadDaemonConfig } from 'mixia-daemon'
 import { RPC_ERRORS } from 'mixia-rpc'
 import { temporaryDirectory } from './fixture.mjs'
 
-const { fetch } = globalThis
+const { AbortController, AbortSignal, fetch } = globalThis
 
 const fakeCoreEntry = fileURLToPath(new URL('./fixtures/fake-core.mjs', import.meta.url))
 const kernelFixture = new URL('./fixtures/kernel.mjs', import.meta.url)
@@ -160,6 +161,20 @@ test('gateway enforces remote-bind safety, bearer auth, single-use WS tickets an
 
     await clientA.close()
     assert.equal(daemon.supervisor.status().state, 'ready')
+
+    const abortController = new AbortController()
+    const slowFetch = fetch(`${bound.url}/v1/rpc`, {
+        method: 'POST',
+        headers: { ...authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 'abort-1', method: 'test.slow', params: { ms: 5_000 } }),
+        signal: abortController.signal,
+    }).catch(() => undefined)
+    await delay(80)
+    abortController.abort()
+    await slowFetch
+    await delay(100)
+    const infoAfterAbort = await daemon.supervisor.callCore('test.info')
+    assert.ok(infoAfterAbort.cancelled >= 1)
 })
 
 test('mixia-daemon directly hosts core and manages kernel and reusable worker processes end-to-end', async (t) => {
@@ -233,4 +248,9 @@ test('mixia-daemon directly hosts core and manages kernel and reusable worker pr
     assert.equal(afterStatus.processes.workers[0].pid, report.first.pid)
     assert.equal(afterStatus.processes.workers[0].busy, false)
     assert.equal(afterStatus.processes.workers[0].tid, null)
+
+    await assert.rejects(
+        () => daemon.supervisor.callCore('workspace.list', {}, { signal: AbortSignal.abort() }),
+        { code: 'CANCELLED' },
+    )
 })
