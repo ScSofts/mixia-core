@@ -98,6 +98,12 @@ test('initializeHome scaffolds daemon files, isolates secrets and recovers from 
         () => supervisor.status().state === 'ready' && supervisor.status().core_pid !== beforeHangPid,
         5_000,
     )
+    assert.deepEqual(recovery.list(), [])
+    const reopened = await createRecoveryStore(loaded.paths.stateFile)
+    const sessions = await supervisor.callCore('session.list')
+    const original = sessions.find((session) => session.tid === started.tid)
+    assert.equal(original.status, 'running')
+    assert.deepEqual(await reopened.markInterrupted([original], 'startup'), [])
     assert.ok(
         daemonEvents.some(
             (event) => event.type === 'core_crashed' && event.reason?.includes('heartbeat_timeout'),

@@ -154,6 +154,8 @@ node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
 
 > With workspace bins linked on `PATH`, you can run `mixia-daemon --init --path $DATA_DIR`, `mixia-daemon --path $DATA_DIR`, or run the headless stdio server directly via `mixia --path $DATA_DIR website`.
 
+The daemon remembers dismissed and successfully resumed interruptions across restarts. The original checkpoint remains available. See [session recovery](docs/daemon.md#recovery-across-restarts).
+
 ### 3. Configure a Model Provider and Start the Daemon (or Core CLI)
 
 Store provider keys in `$DATA_DIR/daemon/secrets.env` (e.g., `OPENAI_API_KEY=...` or `MIXIA_CHAT_ENDPOINT=...` / `MIXIA_CHAT_KEY=...`) and start `mixia-daemon`:

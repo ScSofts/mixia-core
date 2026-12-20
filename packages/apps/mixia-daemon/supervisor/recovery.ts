@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { checkRpc } from 'mixia-rpc'
-import { writeJsonAtomic } from '../versions/registry.js'
+import { createJsonStore } from '../storage/json.js'
 
 const interruptedSessionSchema = z.strictObject({
     tid: z.string().min(1),
@@ -14,7 +14,11 @@ const interruptedSessionSchema = z.strictObject({
 const stateFileSchema = z.strictObject({
     active_kernels: z.array(z.string().min(1)).default([]),
     interrupted_sessions: z.array(interruptedSessionSchema).default([]),
+    resolved_sessions: z.array(z.string().min(1)).default([]),
 })
+
+/** Session IDs are unique across task trees. A resolved ID stays suppressed until history deletion. */
+type RecoveryState = z.infer<typeof stateFileSchema>
 
 /** Describes one checkpointed session interrupted by an unexpected core exit or restart. */
 export type InterruptedSessionRecord = z.infer<typeof interruptedSessionSchema>
@@ -33,8 +37,8 @@ export interface RecoveryStore {
     list(): InterruptedSessionRecord[]
     /** Return kernel IDs recorded as active prior to the latest transition. */
     activeKernelIds(): string[]
-    /** Record a newly started or resumed kernel ID so crashes can identify it. */
-    trackKernelStart(tid: string): Promise<void>
+    /** Track the new kernel, resolving its source checkpoint in the same commit on resume. */
+    trackKernelStart(tid: string, resumedFrom?: string): Promise<void>
     /** Update active kernel tracking from operational runtime.event notifications. */
     trackRuntimeEvent(event: Record<string, unknown>): Promise<void>
     /** Record newly discovered interrupted sessions and clear stale active kernel markers. */
@@ -43,121 +47,160 @@ export interface RecoveryStore {
         reason: string,
         now?: number,
     ): Promise<InterruptedSessionRecord[]>
-    /** Clear an interrupted session record if present (e.g. after session.resume or history.delete). */
+    /** Resolve a pending interruption, returning false if the ID was not pending. */
     clear(tid: string): Promise<boolean>
+    /** Remove all markers after the underlying history has been deleted. */
+    forget(tid: string): Promise<void>
+    /** Wait for previously queued writes before stopping or starting a core process. */
+    flush(): Promise<void>
     /** Explicitly dismiss an interrupted session record, throwing NOT_FOUND if absent. */
     dismiss(tid: string): Promise<void>
 }
 
 const terminalEventTypes = new Set(['task_accepted', 'task_cancelled', 'task_failed'])
 
-/** Load or initialize the persisted daemon recovery store at state.json. */
-export async function createRecoveryStore(stateFile: string): Promise<RecoveryStore> {
-    const activeKernels = new Set<string>()
-    const interrupted = new Map<string, InterruptedSessionRecord>()
-
+/** Accept older state files without resolutions and reject invalid snapshots before overwriting them. */
+async function loadState(file: string): Promise<RecoveryState> {
     try {
-        const raw = JSON.parse(await readFile(stateFile, 'utf8')) as unknown
-        const parsed = stateFileSchema.safeParse(raw)
-        if (parsed.success) {
-            parsed.data.active_kernels.forEach((tid) => activeKernels.add(tid))
-            parsed.data.interrupted_sessions.forEach((record) => interrupted.set(record.tid, record))
-        }
+        const parsed = stateFileSchema.safeParse(JSON.parse(await readFile(file, 'utf8')))
+        checkRpc(parsed.success, 'Invalid daemon recovery state', 'CONFIG')
+        return parsed.data
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
             throw error
         }
+        return stateFileSchema.parse({})
     }
+}
 
-    /** Atomically save active kernels and interrupted session records to disk. */
-    async function persist() {
-        await writeJsonAtomic(stateFile, {
-            active_kernels: [...activeKernels].sort(),
-            interrupted_sessions: [...interrupted.values()].sort(
-                (a, b) => b.interrupted_at - a.interrupted_at,
-            ),
+/** Drop a kernel from active tracking without touching its checkpoint or conversation. */
+function finish(state: RecoveryState, tid: string): RecoveryState {
+    if (!state.active_kernels.includes(tid)) {
+        return state
+    }
+    return { ...state, active_kernels: state.active_kernels.filter((id) => id !== tid) }
+}
+
+/** Remove live and pending metadata when a session is resolved or its history is deleted. */
+function removePending(state: RecoveryState, tid: string): RecoveryState {
+    return {
+        ...finish(state, tid),
+        interrupted_sessions: state.interrupted_sessions.filter((record) => record.tid !== tid),
+    }
+}
+
+/** Retain only the source ID so future scans skip the unchanged non-terminal checkpoint. */
+function resolveSession(state: RecoveryState, tid: string): RecoveryState {
+    if (state.resolved_sessions.includes(tid)) {
+        return state
+    }
+    return {
+        ...removePending(state, tid),
+        resolved_sessions: [...state.resolved_sessions, tid],
+    }
+}
+
+/** Build new interruption records once per unresolved checkpoint, preserving the original discovery time. */
+function discover(state: RecoveryState, sessions: readonly SessionSummary[], reason: string, now: number) {
+    const seen = new Set(state.resolved_sessions)
+    state.interrupted_sessions.forEach((record) => seen.add(record.tid))
+    const added: InterruptedSessionRecord[] = []
+    sessions.forEach(add)
+    return added
+
+    /** Reserve a unique ID before including its operational metadata. */
+    function add({ tid, workspace_id, status }: SessionSummary) {
+        if (seen.has(tid)) {
+            return
+        }
+        seen.add(tid)
+        added.push({ tid, workspace_id, status, interrupted_at: now, reason })
+    }
+}
+
+/** Load one recovery store per daemon home and serialize changes to its private state file. */
+export async function createRecoveryStore(stateFile: string): Promise<RecoveryStore> {
+    const store = createJsonStore(stateFile, await loadState(stateFile))
+
+    /** Resolve the original checkpoint even when the new task_created event preceded the RPC reply. */
+    function trackKernelStart(tid: string, resumedFrom?: string) {
+        return store.update((current) => {
+            const state = resumedFrom ? resolveSession(current, resumedFrom) : current
+            const next = state.active_kernels.includes(tid)
+                ? state
+                : { ...state, active_kernels: [...state.active_kernels, tid].sort() }
+            return { state: next, result: undefined }
         })
     }
 
-    /** Record a newly started kernel ID and persist the update. */
-    async function trackKernelStart(tid: string) {
-        if (activeKernels.has(tid)) {
-            return
-        }
-        activeKernels.add(tid)
-        await persist()
-    }
-
-    /** Synchronize active kernel membership from runtime.event lifecycle notifications. */
+    /** Process kernel events in arrival order, ignoring child tasks and unrelated notifications. */
     async function trackRuntimeEvent(event: Record<string, unknown>) {
-        const type = typeof event.type === 'string' ? event.type : ''
-        const tid = typeof event.tid === 'string' ? event.tid : ''
-        const kernelTid = typeof event.kernel_tid === 'string' ? event.kernel_tid : ''
-        if (!tid || tid !== kernelTid) {
+        const { type, tid, kernel_tid } = event
+        if (typeof tid !== 'string' || !tid || tid !== kernel_tid || typeof type !== 'string') {
             return
         }
-        if (type === 'task_created' && !activeKernels.has(tid)) {
-            activeKernels.add(tid)
-            await persist()
-            return
+        if (type === 'task_created') {
+            return trackKernelStart(tid)
         }
-        if (terminalEventTypes.has(type) && activeKernels.delete(tid)) {
-            await persist()
+        if (terminalEventTypes.has(type)) {
+            await store.update((current) => ({ state: finish(current, tid), result: undefined }))
         }
     }
 
-    /** Persist newly discovered interrupted sessions and return only the newly added entries. */
-    async function markInterrupted(
-        sessions: readonly SessionSummary[],
-        reason: string,
-        now = Date.now(),
-    ): Promise<InterruptedSessionRecord[]> {
-        const added: InterruptedSessionRecord[] = []
-        sessions.forEach((session) => {
-            if (!interrupted.has(session.tid)) {
-                const record: InterruptedSessionRecord = {
-                    tid: session.tid,
-                    workspace_id: session.workspace_id,
-                    status: session.status,
-                    interrupted_at: now,
-                    reason,
-                }
-                interrupted.set(session.tid, record)
-                added.push(record)
-            }
+    /** Consume the prior process's active markers and publish only newly discovered interruptions. */
+    function markInterrupted(sessions: readonly SessionSummary[], reason: string, now = Date.now()) {
+        return store.update((current) => {
+            const added = discover(current, sessions, reason, now)
+            const state =
+                added.length || current.active_kernels.length
+                    ? {
+                          ...current,
+                          active_kernels: [],
+                          interrupted_sessions: [...current.interrupted_sessions, ...added],
+                      }
+                    : current
+            return { state, result: structuredClone(added) }
         })
-        const hadActive = activeKernels.size > 0
-        activeKernels.clear()
-        if (added.length > 0 || hadActive) {
-            await persist()
-        }
-        return added
     }
 
-    /** Remove a session from the interrupted set if present. */
-    async function clear(tid: string): Promise<boolean> {
-        if (!interrupted.delete(tid)) {
-            return false
-        }
-        await persist()
-        return true
+    /** Resolve a pending ID exactly once, including when two clients dismiss it concurrently. */
+    function clear(tid: string) {
+        return store.update((current) => {
+            const pending = current.interrupted_sessions.some((record) => record.tid === tid)
+            return { state: pending ? resolveSession(current, tid) : current, result: pending }
+        })
+    }
+
+    /** Remove both pending and resolved metadata once the original checkpoint no longer exists. */
+    function forget(tid: string) {
+        return store.update((current) => ({
+            state: {
+                ...removePending(current, tid),
+                resolved_sessions: current.resolved_sessions.filter((id) => id !== tid),
+            },
+            result: undefined,
+        }))
     }
 
     /** Explicitly dismiss an interrupted session or raise NOT_FOUND. */
-    async function dismiss(tid: string): Promise<void> {
-        const removed = await clear(tid)
-        checkRpc(removed, 'Unknown interrupted session: ' + tid, 'NOT_FOUND')
+    async function dismiss(tid: string) {
+        checkRpc(await clear(tid), 'Unknown interrupted session: ' + tid, 'NOT_FOUND')
     }
 
     return {
-        /** Return all persisted interrupted sessions sorted newest first. */
-        list: () => [...interrupted.values()].sort((a, b) => b.interrupted_at - a.interrupted_at),
-        /** Return the snapshot of kernel IDs tracked as active. */
-        activeKernelIds: () => [...activeKernels],
+        /** Return detached interruption metadata sorted newest first. */
+        list: () =>
+            structuredClone(store.read().interrupted_sessions).sort(
+                (a, b) => b.interrupted_at - a.interrupted_at,
+            ),
+        /** Return kernel IDs from the last committed snapshot. */
+        activeKernelIds: () => [...store.read().active_kernels],
         trackKernelStart,
         trackRuntimeEvent,
         markInterrupted,
         clear,
+        forget,
         dismiss,
+        flush: store.flush,
     }
 }

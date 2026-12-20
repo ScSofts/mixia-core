@@ -154,6 +154,8 @@ node packages/apps/mixia-daemon/bin.js --init --path $DATA_DIR
 
 > 若已将工作区可执行文件加入 `PATH`，可直接运行 `mixia-daemon --init --path $DATA_DIR`、`mixia-daemon --path $DATA_DIR`，或使用 `mixia --path $DATA_DIR website` 直接启动无头 stdio 核心服务端。
 
+守护进程重启后，已忽略或已成功恢复的中断会话不会再次出现在恢复列表中。原始检查点仍会保留。详见[会话恢复](docs/daemon.md#recovery-across-restarts)。
+
 ### 3. 配置模型提供商并启动守护进程（或直连核心 CLI）
 
 将模型密钥写入 `$DATA_DIR/daemon/secrets.env`（如 `OPENAI_API_KEY=...` 或 `MIXIA_CHAT_ENDPOINT=...` / `MIXIA_CHAT_KEY=...`），然后启动 `mixia-daemon`：

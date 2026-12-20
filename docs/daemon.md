@@ -42,6 +42,12 @@ $DATA_DIR/
     └── .daemon.pid          # Exclusive lease held by mixia-daemon (0o600)
 ```
 
+## Recovery across restarts
+
+Use `daemon.recovery.list` to inspect interrupted sessions. A successful `session.resume` starts a new task tree. The daemon records its ID and resolves the original session in one state update. Both resuming and dismissing an interruption preserve the original checkpoint and keep it off the recovery list across restarts. If the new task tree is interrupted, its own ID appears on the list. Deleting the original history also removes its resolution marker.
+
+The daemon commits updates to `state.json` and `versions.json` in order within each file. A failed write leaves the previous snapshot visible. Background recovery write failures emit a `recovery_write_failed` daemon event. If a proxied call fails while saving recovery metadata, check `session.list` before retrying because the core operation may have completed.
+
 ## Security & Authentication
 
 - **Loopback by default**: Binds to `127.0.0.1:4789`. Binding to any non-loopback host is rejected at startup unless `network.allow_remote = true` (or `--allow-remote`) is explicitly configured.
@@ -68,7 +74,7 @@ All 27 `mixia-core` API methods in [api.md](api.md) are proxied transparently wh
 | `daemon.restart` | `[drain_timeout_ms]` | Drain, reset circuit breaker, reload `secrets.env`, and restart core |
 | `daemon.drain` | `[drain_timeout_ms]` | Gracefully drain and stop core without automatic restart |
 | `daemon.recovery.list` | — | Interrupted sessions discovered after crashes awaiting explicit `session.resume` |
-| `daemon.recovery.dismiss` | `tid` | Clear an interrupted session marker |
+| `daemon.recovery.dismiss` | `tid` | Keep the interruption off future recovery lists while preserving its checkpoint |
 | `daemon.versions.list` | — | Active version ID, running version ID, and registered targets |
 | `daemon.versions.register` | `id`, `entry`, `[command]`, `[args]`, `[label]` | Validate and register a `mixia-cli` launch target |
 | `daemon.versions.remove` | `id` | Remove an inactive, non-running target (`BUSY` if active/running) |

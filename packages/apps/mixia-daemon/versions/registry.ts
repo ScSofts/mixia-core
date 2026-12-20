@@ -1,7 +1,11 @@
-import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { lstat, readFile } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
 import { checkRpc, rpcError } from 'mixia-rpc'
+import { createJsonStore, writeJsonAtomic } from '../storage/json.js'
+
+/** Preserve the public atomic writer for callers that manage their own snapshots. */
+export { writeJsonAtomic }
 
 /** Validates a stable core version identifier (e.g. "local", "v0.1.0", "canary-2"). */
 export const versionIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/)
@@ -59,14 +63,6 @@ export interface VersionRegistry {
     setActive(id: string): Promise<CoreVersionTarget>
 }
 
-/** Atomically persist a UTF-8 JSON file using a sibling temporary file and rename. */
-export async function writeJsonAtomic(filePath: string, payload: unknown, mode = 0o600): Promise<void> {
-    await mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
-    const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`
-    await writeFile(temp, JSON.stringify(payload, null, 2) + '\n', { mode })
-    await rename(temp, filePath)
-}
-
 /** Verify that a target entry script path is absolute and points to an existing regular file. */
 async function verifyEntryFile(entryPath: string): Promise<string> {
     checkRpc(isAbsolute(entryPath), 'Version entry path must be absolute', 'PATH')
@@ -115,61 +111,66 @@ export async function createVersionRegistry(
         await writeJsonAtomic(filePath, data)
     }
 
-    /** Retrieve a target by ID or raise NOT_FOUND. */
+    const store = createJsonStore(filePath, data)
+
+    /** Return a detached target so callers cannot mutate a committed snapshot. */
     function get(id: string): CoreVersionTarget {
-        const target = data.targets[id]
-        checkRpc(target !== undefined, 'Unknown core version: ' + id, 'NOT_FOUND')
-        return target
+        const { targets } = store.read()
+        checkRpc(Object.hasOwn(targets, id), 'Unknown core version: ' + id, 'NOT_FOUND')
+        return structuredClone(targets[id]!)
     }
 
-    /** Validate, store and persist a new core version target. */
-    async function register(input: RegisterVersionInput): Promise<CoreVersionTarget> {
+    /** Check the entry file before preparing a new registry snapshot. */
+    async function validateTarget(input: RegisterVersionInput): Promise<CoreVersionTarget> {
         const idParsed = versionIdSchema.safeParse(input.id)
         checkRpc(idParsed.success, 'Invalid version identifier', 'INVALID')
         const entry = await verifyEntryFile(resolve(input.entry))
-        const target = coreVersionTargetSchema.parse({
+        return coreVersionTargetSchema.parse({
             id: idParsed.data,
             command: input.command ?? process.execPath,
             entry,
             args: input.args ?? [],
-            label: input.label,
+            ...(input.label === undefined ? {} : { label: input.label }),
             registered_at: Date.now(),
         })
-        data = {
-            ...data,
-            targets: { ...data.targets, [target.id]: target },
-        }
-        await writeJsonAtomic(filePath, data)
-        return target
+    }
+
+    /** Reserve the registration's position before checking the entry on disk. */
+    function register(input: RegisterVersionInput): Promise<CoreVersionTarget> {
+        return store.update(async (current) => {
+            const target = await validateTarget(input)
+            const targets = { ...current.targets, [target.id]: target }
+            return { state: { ...current, targets }, result: structuredClone(target) }
+        })
     }
 
     /** Remove an inactive target while preventing removal of active or currently running targets. */
-    async function remove(id: string, runningId?: string): Promise<void> {
-        get(id)
-        checkRpc(id !== data.active, 'Cannot remove the active core version', 'BUSY')
-        checkRpc(id !== runningId, 'Cannot remove the currently running core version', 'BUSY')
-        const nextTargets = { ...data.targets }
-        delete nextTargets[id]
-        data = { ...data, targets: nextTargets }
-        await writeJsonAtomic(filePath, data)
+    function remove(id: string, runningId?: string): Promise<void> {
+        return store.update((current) => {
+            get(id)
+            checkRpc(id !== current.active, 'Cannot remove the active core version', 'BUSY')
+            checkRpc(id !== runningId, 'Cannot remove the currently running core version', 'BUSY')
+            const targets = { ...current.targets }
+            delete targets[id]
+            return { state: { ...current, targets }, result: undefined }
+        })
     }
 
     /** Persist a verified target ID as the active core version. */
-    async function setActive(id: string): Promise<CoreVersionTarget> {
-        const target = get(id)
-        data = { ...data, active: id }
-        await writeJsonAtomic(filePath, data)
-        return target
+    function setActive(id: string): Promise<CoreVersionTarget> {
+        return store.update((current) => ({ state: { ...current, active: id }, result: get(id) }))
     }
 
     return {
         /** Return the active version ID and sorted registered core targets. */
         list: () => ({
-            active: data.active,
-            targets: Object.values(data.targets).sort((a, b) => a.id.localeCompare(b.id)),
+            active: store.read().active,
+            targets: Object.keys(store.read().targets)
+                .sort((a, b) => a.localeCompare(b))
+                .map(get),
         }),
         /** Return the currently active CoreVersionTarget. */
-        active: () => get(data.active),
+        active: () => get(store.read().active),
         get,
         register,
         remove,

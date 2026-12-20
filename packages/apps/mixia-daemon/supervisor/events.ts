@@ -20,6 +20,7 @@ export interface DaemonEvent {
         | 'core_degraded'
         | 'core_version_switched'
         | 'session_interrupted'
+        | 'recovery_write_failed'
         | 'secrets_reloaded'
     time: number
     state: SupervisorState

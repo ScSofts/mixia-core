@@ -73,16 +73,13 @@ export function createInterruptedSessionReconciler(recovery: RecoveryStore): Rec
     return {
         name: 'interrupted-sessions',
         phase: 'post_start',
-        /** Query session.list and record any non-terminal or previously active sessions. */
+        /** A terminal checkpoint supersedes a stale active marker, even after a lost completion event. */
         reconcile: async (context) => {
             if (!context.listSessions) {
                 return { name: 'interrupted-sessions', cleaned: 0, interrupted: [] }
             }
-            const known = new Set(context.knownActiveKernels)
             const sessions = await context.listSessions()
-            const candidates = sessions.filter(
-                (session) => !terminalStatuses.has(session.status) || known.has(session.tid),
-            )
+            const candidates = sessions.filter((session) => !terminalStatuses.has(session.status))
             const added = await recovery.markInterrupted(candidates, context.reason)
             return {
                 name: 'interrupted-sessions',

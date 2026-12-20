@@ -4,7 +4,8 @@ import type { Supervisor, SupervisorOptions } from './contracts.js'
 import { createSupervisorControls } from './controls.js'
 import type { DaemonEvent, SupervisorState } from './events.js'
 import type { HeartbeatMonitor, HeartbeatSnapshot } from './heartbeat.js'
-import { buildSupervisorStatus, createSerializer } from './lifecycle.js'
+import { createSerializer } from '../shared/serialize.js'
+import { buildSupervisorStatus } from './lifecycle.js'
 import type { CoreExitInfo, ManagedCoreProcess } from './process.js'
 import {
     createInterruptedSessionReconciler,
@@ -68,7 +69,7 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
         if (method !== 'runtime.event') {
             return
         }
-        void options.recovery.trackRuntimeEvent(params)
+        void options.recovery.trackRuntimeEvent(params).catch(() => emit({ type: 'recovery_write_failed' }))
         options.observers?.onRuntimeEvent?.(params)
     }
 
@@ -104,6 +105,7 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
 
     /** Launch, verify, reconcile and promote one target core version to ready. */
     async function launchTarget(target: CoreVersionTarget, reason: ReconcileReason, previousPid?: number) {
+        await options.recovery.flush()
         const { proc, heartbeat } = await launchVerifiedCore({
             target,
             reason,
@@ -131,11 +133,11 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
     }
 
     /** Drain and terminate the currently running core process if present. */
-    function stopCurrent(drainTimeoutMs: number) {
+    async function stopCurrent(drainTimeoutMs: number) {
         stopHeartbeat()
         const proc = current
         current = undefined
-        return stopManagedCore({
+        const outcome = await stopManagedCore({
             proc,
             drainTimeoutMs,
             killGraceMs: options.config.kill_grace_ms,
@@ -144,6 +146,8 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
             onMarkIntendedStop: markIntendedStop,
             onRecordStderr: recordStderr,
         })
+        await options.recovery.flush()
+        return outcome
     }
 
     /** React to an unexpected child exit when not caused by an intentional stop or drain. */
@@ -166,6 +170,7 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
                 return
             }
             stopHeartbeat()
+            state = 'restarting'
             current = undefined
             await crashFailedCore({
                 proc,

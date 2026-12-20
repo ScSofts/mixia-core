@@ -8,20 +8,6 @@ import type { ManagedCoreProcess } from './process.js'
 import { runReconcilers, type ReconcileReason, type Reconciler } from './reconcile.js'
 import type { RecoveryStore, SessionSummary } from './recovery.js'
 
-/** Create a promise-chain serializer so lifecycle transitions execute strictly one at a time. */
-export function createSerializer() {
-    let queue: Promise<unknown> = Promise.resolve()
-    /** Enqueue one asynchronous lifecycle transition and return its result promise. */
-    return function serialize<T>(work: () => Promise<T>): Promise<T> {
-        const next = queue.then(work, work)
-        queue = next.then(
-            () => undefined,
-            () => undefined,
-        )
-        return next
-    }
-}
-
 /** Validate and project session.list output from mixia-core into SessionSummary records. */
 export function parseSessions(raw: unknown): SessionSummary[] {
     if (!Array.isArray(raw)) {
@@ -50,13 +36,11 @@ export async function recordCoreCallEffects(
         typeof result === 'object' &&
         typeof (result as { tid?: unknown }).tid === 'string'
     ) {
-        await recovery.trackKernelStart((result as { tid: string }).tid)
-    }
-    if (method === 'session.resume' && typeof params?.tid === 'string') {
-        await recovery.clear(params.tid)
+        const source = method === 'session.resume' && typeof params?.tid === 'string' ? params.tid : undefined
+        await recovery.trackKernelStart((result as { tid: string }).tid, source)
     }
     if (method === 'history.delete' && typeof params?.kernel_tid === 'string') {
-        await recovery.clear(params.kernel_tid)
+        await recovery.forget(params.kernel_tid)
     }
 }
 
@@ -116,6 +100,8 @@ export async function executeVersionSwitch(params: {
         })
         return { active: target.id, previous: previous.id, rolled_back: false }
     } catch (error) {
+        // A registry write can fail after startup, while the replacement still holds the CLI lease.
+        await params.stopCurrent(params.drainTimeoutMs)
         if (!params.rollbackOnFailure) {
             params.markDegraded()
             throw error
