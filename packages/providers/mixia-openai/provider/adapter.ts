@@ -24,7 +24,7 @@ export function adapter(input: ProviderOptions, chat: boolean): Model {
         const endpoint =
             options.endpoint ?? 'https://api.openai.com/v1/' + (chat ? 'chat/completions' : 'responses')
         if (!options.endpoint && !options.fetch) {
-            check(options.apiKey, 'Set OPENAI_API_KEY before starting a model request', 'PROVIDER')
+            check(options.apiKey, 'The default provider endpoint requires an API key', 'PROVIDER')
         }
         const response = await (options.fetch ?? fetch)(endpoint, {
             method: 'POST',

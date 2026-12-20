@@ -19,7 +19,6 @@ export interface GatewayOptions {
     supervisor: Supervisor
     registry: VersionRegistry
     recovery: RecoveryStore
-    secretsFile: string
 }
 
 /** Running HTTP/HTTPS and WebSocket gateway exposing daemon and proxied core RPC methods. */
@@ -92,7 +91,6 @@ export async function createGateway(options: GatewayOptions): Promise<DaemonGate
         supervisor: options.supervisor,
         registry: options.registry,
         recovery: options.recovery,
-        secretsFile: options.secretsFile,
         /** Report active WebSocket client count for daemon.status. */
         clientCount: () => hub.count(),
     })

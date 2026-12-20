@@ -8,8 +8,8 @@ export * from './config/load.js'
 export * from './config/lease.js'
 /** Expose bearer authentication, loopback checks and single-use WebSocket ticket helpers. */
 export * from './security/auth.js'
-/** Expose daemon-managed secrets.env parsing and child environment allowlisting. */
-export * from './security/secrets.js'
+/** Expose the transport environment allowlist for supervised processes. */
+export * from './security/environment.js'
 /** Expose the persistent mixia-core version registry. */
 export * from './versions/registry.js'
 /** Expose restart backoff, recovery store, reconciler contracts, events and supervisor. */

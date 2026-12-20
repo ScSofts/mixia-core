@@ -2,11 +2,11 @@
 
 `mixia-daemon` owns host lifecycle management above `mixia-cli` / `mixia-core`:
 
-- **Home initialization (`init`)** generates TOML from validated runtime settings and worker presets, installs editable starter files, and creates the private daemon directory. The provider key allowlist supplies empty, commented examples for `secrets.env`. Repeating initialization preserves existing files.
+- **Home initialization (`init`)** generates TOML from validated runtime settings and worker presets, installs editable starter files, and creates the private daemon directory. Repeating initialization preserves existing files.
 - **Process supervision over `mixia-rpc` stdio**: Verifies startup (`rpc.hello` + `server.heartbeat`), monitors periodic heartbeats, detects broken pipes and abrupt exits, restarts with jittered exponential backoff, and opens a circuit breaker (`degraded`) on crash loops.
 - **Graceful drain & safe recovery**: Drains `mixia-cli` via `server.drain` before restart, shutdown, or version switch (escalating `SIGTERM` → `SIGKILL` on deadline). Runs pre-spawn and post-start reconcilers (stale `.cli.pid` cleanup and interrupted-session discovery) and **never replays interrupted side effects automatically**—clients inspect `daemon.recovery.list` and explicitly call `session.resume`.
 - **Core version registry & atomic switching**: Manages registered `mixia-cli` targets in `versions.json` and switches versions via drain-and-swap with automatic rollback if the new target fails startup verification.
-- **Daemon-managed secrets (`secrets.env`)**: Loads provider credentials from `0o600` `$DATA_DIR/daemon/secrets.env` and forwards only allowlisted provider/transport variables to `mixia-cli` (never leaking `MIXIA_DAEMON_TOKEN` and never returning secret values over RPC).
+- **Model settings** live in [`$DATA_DIR/config.toml`](configuration.md#model-provider). The core reads its adapter, endpoint and credentials on startup. The daemon forwards only allowlisted system and transport variables.
 - **Authenticated multi-client HTTP + WebSocket JSON-RPC 2.0 gateway**: Supports concurrent clients with isolated request ID spaces, bearer authentication, single-use WebSocket tickets, live `runtime.event` and `daemon.event` push fan-out, subscription filtering, and slow-client eviction.
 
 ## Quick Start
@@ -144,7 +144,6 @@ $DATA_DIR/
 ├── history/                 # Private agent journals
 └── daemon/                  # Owned exclusively by mixia-daemon (0o700)
     ├── daemon.toml          # Network, auth, heartbeat, drain & backoff settings
-    ├── secrets.env          # Provider credentials (0o600, allowlisted forwarding)
     ├── auth.token           # 256-bit hex bearer token (0o600)
     ├── versions.json        # Registered mixia-core / mixia-cli targets
     ├── state.json           # Active kernel & interrupted session recovery store
@@ -181,7 +180,7 @@ All 27 `mixia-core` API methods in [api.md](api.md) are proxied transparently wh
 | Method | Parameters | Result |
 |---|---|---|
 | `daemon.status` | — | Supervisor state, active/running version, core PID, uptimes, last heartbeat, restart counts, circuit state, recoverable session count, connected WebSocket client count |
-| `daemon.restart` | `[drain_timeout_ms]` | Drain, reset circuit breaker, reload `secrets.env`, and restart core |
+| `daemon.restart` | `[drain_timeout_ms]` | Drain, reset circuit breaker and restart the core with the latest `config.toml` |
 | `daemon.drain` | `[drain_timeout_ms]` | Gracefully drain and stop core without automatic restart |
 | `daemon.recovery.list` | — | Interrupted sessions discovered after crashes awaiting explicit `session.resume` |
 | `daemon.recovery.dismiss` | `tid` | Keep the interruption off future recovery lists while preserving its checkpoint |
@@ -189,7 +188,5 @@ All 27 `mixia-core` API methods in [api.md](api.md) are proxied transparently wh
 | `daemon.versions.register` | `id`, `entry`, `[command]`, `[args]`, `[label]` | Validate and register a `mixia-cli` launch target |
 | `daemon.versions.remove` | `id` | Remove an inactive, non-running target (`BUSY` if active/running) |
 | `daemon.versions.switch` | `id`, `[drain_timeout_ms]`, `[rollback_on_failure]` | Drain, launch new target, verify health, commit `versions.json`, or automatically roll back on failure |
-| `daemon.secrets.list` | — | Sorted configured provider secret key names and file path (never returns values) |
-| `daemon.secrets.reload` | `[restart]` | Reload `secrets.env` from disk and optionally drain-and-restart core |
 | `daemon.subscribe` *(WS only)* | `[channels]`, `[workspace_id]`, `[kernel_tid]` | Set per-connection `runtime.event` / `daemon.event` push filter |
 | `daemon.unsubscribe` *(WS only)* | — | Pause all event push notifications on this WebSocket connection |

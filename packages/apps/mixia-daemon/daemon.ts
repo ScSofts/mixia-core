@@ -41,7 +41,6 @@ export async function createDaemon(options: CreateDaemonOptions): Promise<MixiaD
     const gatewayRef: { current?: DaemonGateway } = {}
     const supervisor = createSupervisor({
         dataDir: config.paths.root,
-        secretsFile: config.paths.secretsFile,
         config: config.supervisor,
         registry,
         recovery,
@@ -61,7 +60,6 @@ export async function createDaemon(options: CreateDaemonOptions): Promise<MixiaD
         supervisor,
         registry,
         recovery,
-        secretsFile: config.paths.secretsFile,
     })
     gatewayRef.current = gateway
 

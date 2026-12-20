@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout } from 'node:timers'
 import { fileURLToPath, URL } from 'node:url'
@@ -32,9 +33,13 @@ test('initializeHome scaffolds daemon files, isolates secrets and recovers from 
     const second = await initializeHome(dir, { coreEntry: fakeCoreEntry })
     assert.equal(second.root, home.root)
 
-    await writeFile(home.secretsFile, 'OPENAI_API_KEY="sk-test-123"\nMIXIA_CHAT_KEY=chat-secret\n', {
-        mode: 0o600,
-    })
+    await writeFile(
+        join(home.daemonDir, 'secrets.env'),
+        'OPENAI_API_KEY="sk-test-123"\nMIXIA_CHAT_KEY=chat-secret\n',
+        {
+            mode: 0o600,
+        },
+    )
     const loaded = await loadDaemonConfig(dir)
     const registry = await createVersionRegistry(loaded.paths.versionsFile)
     const recovery = await createRecoveryStore(loaded.paths.stateFile)
@@ -42,7 +47,6 @@ test('initializeHome scaffolds daemon files, isolates secrets and recovers from 
 
     const supervisor = createSupervisor({
         dataDir: loaded.paths.root,
-        secretsFile: loaded.paths.secretsFile,
         config: {
             ...loaded.supervisor,
             heartbeat_interval_ms: 80,
@@ -57,7 +61,12 @@ test('initializeHome scaffolds daemon files, isolates secrets and recovers from 
         },
         registry,
         recovery,
-        baseEnv: { ...process.env, MIXIA_DAEMON_TOKEN: 'super-secret-daemon-token-that-must-not-leak' },
+        baseEnv: {
+            ...process.env,
+            OPENAI_API_KEY: 'ignored',
+            MIXIA_CHAT_KEY: 'ignored',
+            MIXIA_DAEMON_TOKEN: 'super-secret-daemon-token-that-must-not-leak',
+        },
         observers: {
             /** Collect daemon lifecycle events for assertions. */
             onDaemonEvent: (event) => daemonEvents.push(event),
@@ -67,11 +76,10 @@ test('initializeHome scaffolds daemon files, isolates secrets and recovers from 
 
     await supervisor.start()
     assert.equal(supervisor.status().state, 'ready')
-    assert.deepEqual(supervisor.secretKeys(), ['MIXIA_CHAT_KEY', 'OPENAI_API_KEY'])
 
     const info = await supervisor.callCore('test.info')
-    assert.equal(info.openai, 'sk-test-123')
-    assert.equal(info.chatKey, 'chat-secret')
+    assert.equal(info.openai, null)
+    assert.equal(info.chatKey, null)
     assert.equal(info.daemonToken, null)
 
     const started = await supervisor.callCore('kernel.start', { prompt: 'work', workspace_id: 'site' })
@@ -124,7 +132,6 @@ test('supervisor switches core versions, rolls back broken upgrades and trips ci
 
     const supervisor = createSupervisor({
         dataDir: loaded.paths.root,
-        secretsFile: loaded.paths.secretsFile,
         config: {
             ...loaded.supervisor,
             startup_timeout_ms: 1_500,

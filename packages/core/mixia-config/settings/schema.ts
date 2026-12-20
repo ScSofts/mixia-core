@@ -23,15 +23,24 @@ const agentFields = {
 /** Limit authorized worker changes to agent settings and require the prior revision. */
 export const changeSchema = z.strictObject({ revision: text, ...agentFields })
 
-/** Restrict provider endpoints to HTTP and HTTPS URLs. */
-export const endpointSchema = z.url({ protocol: /^https?$/ })
+/**
+ * Private host connection shared by the kernel and workers. The adapter selects
+ * the wire protocol independently of the optional full request URL. Prices
+ * must be supplied together and are measured per million tokens.
+ */
+export const providerSchema = z.strictObject({
+    adapter: z.enum(['openai-responses', 'chat-completions']),
+    endpoint: z.url({ protocol: /^https?$/ }).optional(),
+    api_key: z.string().regex(/^\S+$/).optional(),
+    prices: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
+})
 
 /** Validate supported root TOML fields and reject misspelled keys. */
 export const globalSchema = z.strictObject({
     ...agentFields,
     workspace: workspaceId.optional(),
     persist: z.boolean().optional(),
-    chat_endpoint: endpointSchema.optional(),
+    provider: providerSchema.optional(),
     limits: limits.optional(),
     context: contextSchema.optional(),
 })

@@ -11,7 +11,12 @@ import {
 import { globalSchema, workerSchema } from './schema.js'
 
 /** Share host defaults between missing settings in existing homes and newly generated files. */
-export const hostDefaults = { workspace: 'default', model: 'gpt-4.1-mini', persist: true } as const
+export const hostDefaults = {
+    workspace: 'default',
+    model: 'gpt-4.1-mini',
+    persist: true,
+    provider: { adapter: 'openai-responses' },
+} as const
 
 /** Omit the inherited model and keep private instructions in the worker's separate SOUL.md. */
 function workerSettings({ id, name, description, skills, supported_abilities, system_prompt }: WorkerPreset) {

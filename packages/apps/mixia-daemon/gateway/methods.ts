@@ -20,7 +20,6 @@ const switchParam = z.strictObject({
     drain_timeout_ms: z.int().nonnegative().max(300_000).optional(),
     rollback_on_failure: z.boolean().optional(),
 })
-const reloadSecretsParam = z.strictObject({ restart: z.boolean().optional() })
 
 const reservedControlMethods = new Set(['rpc.hello', 'rpc.cancel', 'server.drain'])
 
@@ -29,7 +28,6 @@ export interface DaemonMethodDependencies {
     supervisor: Supervisor
     registry: VersionRegistry
     recovery: RecoveryStore
-    secretsFile: string
     clientCount: () => number
 }
 
@@ -103,19 +101,6 @@ export function createDaemonRouter(deps: DaemonMethodDependencies) {
                 drainTimeoutMs: input.drain_timeout_ms,
                 rollbackOnFailure: input.rollback_on_failure,
             })
-        },
-        /** List configured secret key names without ever exposing secret values. */
-        'daemon.secrets.list': (params) => {
-            parseParams(empty, params)
-            return {
-                keys: deps.supervisor.secretKeys(),
-                file: deps.secretsFile,
-            }
-        },
-        /** Reload secrets.env from disk and optionally restart core to apply updated credentials. */
-        'daemon.secrets.reload': (params) => {
-            const input = parseParams(reloadSecretsParam, params)
-            return deps.supervisor.reloadSecrets({ restart: input.restart })
         },
     }
 

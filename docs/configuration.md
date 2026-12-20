@@ -48,12 +48,11 @@ The daemon's `init` command generates the root and worker TOML files from
 [runtime defaults and presets](../packages/core/mixia-config/settings/defaults.ts).
 It validates listener and workspace flags against the [daemon schema](../packages/apps/mixia-daemon/config/schema.ts)
 before writing `daemon.toml`. It also installs [editable starter files](../packages/apps/mixia-daemon/template)
-and initializes `secrets.env`, `auth.token`, and `versions.json` under `$DATA_DIR/daemon/`.
+and initializes `auth.token` and `versions.json` under `$DATA_DIR/daemon/`.
 It fills missing files and preserves existing ones. Normal startup requires a
 root `config.toml`. If missing, Mixia exits with status 1, writes the initialization
 command to stderr and leaves the directory unchanged. Core server stdout carries only
-[JSON Lines messages](api.md). See [daemon configuration](daemon.md) for `daemon.toml`
-and `secrets.env`.
+[JSON Lines messages](api.md). See [daemon configuration](daemon.md) for `daemon.toml`.
 
 ## Layout
 
@@ -97,12 +96,8 @@ unset so workers inherit later model changes.
 - `workspace` selects the initial workspace. If the key is absent, the fallback
   is `default`. Initialization creates only the global workspace. The server creates
   the selected regular workspace at startup if needed.
-- `MIXIA_MODEL` overrides the global `model`. A worker or workspace can select a
-  more specific model on the same provider.
-- Set top-level `chat_endpoint` or `MIXIA_CHAT_ENDPOINT` to a complete HTTP(S)
-  Chat Completions URL. The environment takes precedence. The CLI uses
-  `MIXIA_CHAT_KEY` for that endpoint and `OPENAI_API_KEY` for OpenAI Responses.
-  Keep credentials out of TOML and prompts.
+- `model` selects the default model on the [configured provider](#model-provider).
+  A worker or workspace can override the model on that same connection.
 - `persist = false` keeps new histories in memory and disables session checkpoints. Workspaces remain on disk.
 - `limits` accepts the [core limit names](../packages/core/mixia-core/contracts/agent.ts).
   `workers` caps the shared worker pool. Dedicated kernel processes count against
@@ -111,13 +106,56 @@ unset so workers inherit later model changes.
   bounds one CLI agent decision including startup, in milliseconds. These three
   settings require positive integers. Live resizing does not modify TOML.
   Optional `tokens` and `cost` cap reported usage across a kernel tree. Set
-  `MIXIA_INPUT_PRICE` and `MIXIA_OUTPUT_PRICE` per million tokens to track cost.
+  both [provider prices](#model-provider) to track cost.
 - `generation` passes numeric `temperature`, `top_p`, `max_output_tokens` or
   `max_completion_tokens` to the provider. Only set fields your provider supports.
 
 Root `SOUL.md` supplies kernel instructions. Root `memory.md` supplies shared
 kernel context across workspaces. Both go to the configured kernel model.
 Workers receive their own instructions and explicitly selected context.
+
+### Model provider
+
+The daemon and headless CLI both read `$DATA_DIR/config.toml` on startup.
+Edit the existing top-level `model` and `[provider]` table in place. Choose one
+adapter and use a key issued for that endpoint.
+
+For OpenAI Responses, replace the placeholder with your key.
+
+```toml
+model = "gpt-4.1-mini"
+
+[provider]
+adapter = "openai-responses"
+api_key = "your-openai-key"
+```
+
+For a Chat Completions service, use the full request URL. This example assumes
+a local server that accepts requests without a key.
+
+```toml
+model = "your-local-model"
+
+[provider]
+adapter = "chat-completions"
+endpoint = "http://127.0.0.1:8080/v1/chat/completions"
+```
+
+- The adapter determines the request format. Either adapter accepts an HTTP(S)
+  `endpoint`. Omitting it selects the corresponding OpenAI API.
+- Mixia sends `api_key` as a bearer token. Remove the previous key before changing
+  services. Omit the field for a keyless endpoint. Startup and heartbeat work without a key.
+- For cost tracking, set both `input` and `output` under `[provider.prices]`
+  to nonnegative amounts per million tokens. These rates apply to all models on the connection.
+- Keep the file private. On POSIX, a file containing a key must be owner-only
+  (`chmod 600 "$DATA_DIR/config.toml"`). Keep keys out of prompts and workspaces.
+
+**Upgrading an existing home**
+
+Move model settings and credentials from the environment or `daemon/secrets.env`
+into the root file. Mixia ignores those old sources and leaves existing files intact.
+Replace the old top-level `chat_endpoint` with `[provider]` settings as shown above.
+Restart the CLI or run `yarn daemon restart` (or `npm run daemon -- restart`).
 
 ## Context and retention
 
@@ -165,7 +203,7 @@ task records. The kernel can select the worker by its configured name or folder 
 |---|---|---|
 | `name` | Unique name used for delegation | Folder ID |
 | `description` | What the worker does and when to select it | Resolved name |
-| `model` | Model identifier on the configured provider | Global model, including the environment override |
+| `model` | Model identifier on the configured provider | Global model |
 | `skills` | Array of skill IDs to load | Empty array |
 | `supported_abilities` | Array of compatible abilities or pack names | `["*"]` |
 | `[generation]` | Numeric generation settings for this worker | Inherit each omitted key from global settings |

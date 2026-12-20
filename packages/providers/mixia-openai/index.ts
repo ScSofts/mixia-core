@@ -8,9 +8,9 @@ export type { ProviderOptions }
 /** Expose configuration validation for hosts that defer provider construction. */
 export { providerSettings } from './provider/options.js'
 
-/** Build a Responses provider using explicit settings or the OpenAI environment key. */
+/** Build a Responses provider using only the supplied credentials. */
 export function openAI(options: ProviderOptions = {}): Model {
-    return adapter({ apiKey: process.env.OPENAI_API_KEY, ...options }, false)
+    return adapter(options, false)
 }
 
 /** Build a Chat Completions provider using only the supplied credentials. */

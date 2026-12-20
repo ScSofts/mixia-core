@@ -3,19 +3,12 @@ import type { Configuration } from 'mixia-config'
 import { filesystem, verification } from 'mixia-fs'
 import { sharing } from 'mixia-share'
 import { globalSettings } from 'mixia-config'
-import { providerSettings } from 'mixia-openai'
-import { readEnvironment } from './arguments.js'
 
 /** Construct the configured runtime, adopt existing workspaces and register trusted packs. */
 export async function createServer(config: Configuration) {
-    const { prices, apiKey } = readEnvironment()
     const agentFactory = processAgents(
         new URL('./agent.js', import.meta.url),
-        providerSettings({
-            endpoint: config.endpoint,
-            apiKey: config.endpoint ? apiKey : process.env.OPENAI_API_KEY,
-            prices,
-        }),
+        config.provider,
         config.limits.agentMs ?? defaults.agentMs,
     )
     const runtime = await createRuntime({

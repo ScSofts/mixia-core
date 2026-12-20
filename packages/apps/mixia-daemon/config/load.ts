@@ -23,7 +23,6 @@ export interface DaemonPaths {
     coreConfig: string
     daemonDir: string
     daemonConfig: string
-    secretsFile: string
     tokenFile: string
     versionsFile: string
     stateFile: string
@@ -96,7 +95,6 @@ export async function loadDaemonConfig(
         coreConfig: join(root, 'config.toml'),
         daemonDir,
         daemonConfig: join(daemonDir, 'daemon.toml'),
-        secretsFile: join(daemonDir, 'secrets.env'),
         tokenFile: join(daemonDir, 'auth.token'),
         versionsFile: join(daemonDir, 'versions.json'),
         stateFile: join(daemonDir, 'state.json'),

@@ -2,7 +2,7 @@
 
 # Mixia
 
-### An OS-Inspired, Syscall-Based Headless Runtime for Autonomous AI Agents
+A headless Node.js runtime for coordinating AI agents through system calls.
 
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -10,181 +10,55 @@
 [![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-9%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Runtime-enforced security. Hierarchical delegation. Isolated workspaces. Private bounded recall.**
-
 **English** · [简体中文](README.zh-CN.md)
 
-[Why Mixia](#why-mixia) · [Features](#core-features) · [Architecture](#architecture) · [How to Use](#how-to-use) · [Embedding](#embedding-mixia) · [Documentation](#documentation)
+[Why Mixia](#why-mixia) · [Quick Start](#quick-start) · [How to Use](#how-to-use) · [Architecture](#architecture) · [Documentation](#documentation)
 
 </div>
 
----
-
-**Mixia** is a headless, local-first multi-agent runtime designed like an operating system kernel. Instead of relying on fragile prompt instructions to keep autonomous agents in line, Mixia coordinates trees of specialized agents through a minimal set of **syscalls**, **capability-based ability packs**, **isolated workspaces with three-way merges**, **explicit file locks**, and an **event-driven asynchronous scheduler**.
-
-Users and client applications talk to **kernel agents** over a standard **JSON-RPC 2.0** (JSON Lines over stdio) interface—never directly to workers. Kernels plan, spawn recursive worker trees, delegate least-privilege abilities, review structured deliverables, request in-place revisions, and maintain shared workspace knowledge while the runtime enforces every boundary in code.
-
----
-
 ## Why Mixia?
 
-Most multi-agent frameworks treat orchestration, permissions, and context sharing as prompt-engineering conventions. Mixia moves those guarantees into a strict, deterministic runtime.
+A kernel agent delegates tasks to workers and reviews their results. For example, one worker can edit a website while another reviews it with read-only access.
 
-| Concern | Typical Prompt-Driven Agent Loops | Mixia Runtime |
-|---|---|---|
-| **Security & boundaries** | Enforced via system prompts that models can ignore or be injected around | **Enforced in runtime code**: task ownership, ability checks, path/link isolation, and cancellation are verified before every tool execution |
-| **Privilege model** | Flat global tool access shared across all agents | **Capability-based least privilege**: hierarchical grants expand to explicit leaves at grant time, escalate upward on demand, and revoke recursively across subtrees |
-| **Agent privacy** | Shared global chat logs leak instructions and secrets between agents | **Strict conversation isolation**: every agent owns a private journal and ordered mailbox; public APIs, reports, and events never expose prompts, tool inputs, or raw errors |
-| **Delegation & review** | Fire-and-forget sub-calls that lose state on retry | **Stateful task trees**: recursive `spawn`/`wait`/`send`/`kill` syscalls, structured deliverables, and in-place revisions that resume the same UUIDv7 `tid` |
-| **Concurrent file access** | Unchecked overwrites and silent corruption across parallel agents | **Gitless workspaces & concurrency control**: isolated workspaces, snapshots/forks, three-way merges, optimistic SHA-256 revisions, exclusive write locks, and mutex-protected `WORKSPACE.md` |
-| **Long-running context** | Rolling LLM summaries that drift, drop details, and burn tokens | **Deterministic compaction & exact recall**: private append-only JSON Lines journals let agents page and search exact earlier evidence while rechecking revoked permissions |
-| **Vendor & UI lock-in** | Coupled to one LLM SDK or a built-in terminal UI | **Headless & modular**: provider-, pack-, and UI-independent core with Zod 4 contracts and a standard JSON-RPC 2.0 stdio protocol |
+- Mixia checks permissions on every tool call and locks files during writes.
+- Workers share project files while keeping their conversations private.
+- The kernel can request revisions on the same task without losing its history.
 
----
+## Quick Start
 
-## Core Features
-
-### 1. OS-Style Syscalls & Hierarchical Task Trees
-- **Kernel & worker separation**: Users interact exclusively with **kernels**, which plan work, coordinate multiple specialized workers, maintain `WORKSPACE.md`, and surface user-level permission requests. Workers execute scoped assignments and may recursively delegate subtasks, but cannot contact the user directly or alter unrelated task trees.
-- **Minimal orchestration primitives**: Agents coordinate through stable syscalls—`spawn`, `wait` (`all` / `any`), `send`, `kill`, `call`, `call-batch`, `batch`, `review`, `submit`, `ability-*`, `context-*`, `view-*`, `knowledge-*`, and kernel-only `todos`.
-- **Structured deliverables & in-place revisions**: Workers submit typed deliverables (`summary`, `artifacts`, `verification`, `remaining_issues`). Parents inspect results, accept them, or send concrete revision instructions that resume the exact same task (`tid`) with its prior history intact.
-- **Non-blocking event-driven scheduling**: Waiting for children, locks, or permission approvals releases inference capacity immediately. Configured depth, concurrency, per-model, active-task, round, token, and cost limits cascade across task trees.
-
-### 2. Capability-Based Ability Packs & Runtime Authorization
-- **Hierarchical permission trees**: Abilities are organized in packs (e.g., `fs.read.workspace`, `fs.write.global`, `share.copy.global.workspace`, `config.global.update`). Broad grants resolve to registered leaf abilities at grant time so newly registered tools never silently widen authority.
-- **Upward permission escalation**: When a worker calls `ability-require`, the runtime routes the request to the nearest ancestor holding the required grants—or to the user through the kernel if no ancestor holds them. Approvals flow strictly down the requesting path without expanding sibling access.
-- **Immediate recursive revocation**: Revoking a grant immediately updates model-visible tool schemas, invalidates dependent descendant grants, blocks queued calls, and interrupts active cancellable operations.
-- **Zod 4 contract boundary**: Every extension tool declares a strict Zod schema (`z.strictObject(...)`). The runtime generates model-facing JSON Schema, validates arguments before authorization, and verifies required abilities dynamically against each call's arguments.
-
-Use `call` with `{name, args}` to invoke a granted ability tool. Use `call-batch` with `{calls: [{name, args}, ...]}` to run up to 20 in order in one inference. Each step checks current permissions.
-
-### 3. Workspaces, Forks, Three-Way Merges & File Locks
-- **Isolated workspaces + singleton `global` storage**: Regular workspaces isolate project files and shared `WORKSPACE.md` knowledge while multiple kernels in the same workspace share files safely with independent private task trees. A persistent `global` workspace stores reusable templates, assets, and libraries subject to explicit grants.
-- **Gitless snapshots & three-way merges**: Only users can manage workspaces through the runtime API. They can call `workspace.fork` (copying files and `WORKSPACE.md` without active tasks, locks, or grants) and `workspace.merge` to merge related workspaces using common-ancestor three-way comparison that surfaces conflicting edits and directory conflicts for review.
-- **Protected `WORKSPACE.md` updates**: Only kernels may update `WORKSPACE.md`, enforced via a runtime mutex and optimistic SHA-256 revision checks so no kernel holds a lock during model inference.
-- **Full-file views, paged reads and `batch` execution**: `[context.view]` limits (default 8,192 UTF-8 bytes or 300 lines) cap only what enters model context, not the underlying view scope. `fs.read` and `knowledge-read` return a bounded initial page (with optional `offset` paging) while binding `call_id` to the entire file version. `view-read` uses positional reads and chunked line seeks, while `view-search` and `view-match` stream directly from disk across the whole file—rechecking permissions and file version consistency on every access and returning `CONFLICT` if the file changed. Complete reads include SHA-256 revisions, partial reads reuse cached digests (or set `include_revision: true` before editing / `include_revision: false` on `fs.stat`), and `batch` lets an agent execute multiple syscalls in one tool call (e.g., reading the first and last line of a file view together).
-- **Mandatory write locks** cover edits, transfers, recovery and merges. Each operation reserves all write paths together or returns `LOCKED`. Reads remain concurrent. Use `fs.lock` across calls. Cancellation waits for active work before releasing task locks.
-
-### 4. Bounded Context Compaction, Private Recall & Checkpoints
-- **Structured immutable message journals**: Powered by `mixia-history`, each agent records typed content blocks (text, tool calls, grouped tool results, references) in private append-only JSON Lines streams with chronological forward/backward paging and literal search.
-- **Deterministic compaction with exact recall**: When context approaches the configured budget, Mixia preserves pinned instructions, assignments, and recent complete exchanges while compacting older work into bounded extracts with source references. Agents can retrieve exact historical evidence on demand via `context-list`, `context-search`, and `context-read`—scoped strictly to their own task and rechecked against current permissions.
-- **Plaintext session checkpoints & clean deletion**: Clients can list saved sessions (`session.list`), resume a kernel in its workspace with prior kernel history (`session.resume`—without replaying in-flight calls or restoring old privileges), or permanently delete inactive session histories (`history.delete`).
-
-### 5. Headless JSON-RPC 2.0 Local API
-- **Standard JSON-RPC 2.0 over JSON Lines**: One UTF-8 JSON message per line on stdin/stdout with strict Zod validation, 27 methods, standard JSON-RPC 2.0 error codes (`-32700`..`-32603`) plus Mixia server codes (`-32000`..`-32010`), silent notifications, and batch arrays.
-- **Real-time observability & liveness**: Unsolicited operational events stream as `runtime.event` JSON-RPC 2.0 notifications (`task_*`, `ability_*`, `tool_*`, `lock_*`, `workspace_*`). Pending `task.wait` calls never block concurrent `server.heartbeat`, `permission.decide`, `task.cancel`, or inspection requests.
-- **Client owns presentation**: Mixia opens no network sockets and writes zero banners or prompts to stdout, making it straightforward to wrap in a terminal UI, desktop app, IDE extension, or automation harness.
-
-### 6. Multi-Model, Preset & Skill Extensibility
-- **Built-in & configurable worker presets**: Supplies only **`common`** and **`config-global`** by default—keeping the base installation minimal and unopinionated. Define any custom specialized workers and reusable `SKILL.md` modules in `$DATA_DIR/workers/` and `$DATA_DIR/skills/` with per-worker models, generation parameters, and compatible ability filters.
-- **Pluggable model adapters**: Includes OpenAI Responses API (`openAI`) and OpenAI-compatible Chat Completions (`chatCompletions`) adapters, plus a clean `Model` / `Executor` contract for custom providers or deterministic scripted testing.
-
----
-
-## Architecture
-
-```text
-Clients (CLI, Web UI, IDE, Scripts)
-                    |
-    HTTP + WebSocket JSON-RPC 2.0 (Bearer Auth / WS Tickets)
-                    |
-          mixia-daemon (packages/apps/mixia-daemon)
-          |-- Home initialization (init), secrets.env & auth.token
-          |-- Core version registry & drain-and-swap switcher with rollback
-          |-- Heartbeat monitor, backoff, circuit breaker & reconcilers
-          +-- Multi-client event hub & interrupted-session recovery store
-                    |
-          Bidirectional JSON-RPC 2.0 over stdio (mixia-rpc)
-                    |
-          mixia-cli / mixia-core (Node.js)
-          |-- Dedicated kernel processes and a shared worker process pool
-          |-- Scheduler, syscalls, abilities and private history
-          |-- Trusted tools and private agent IPC
-          +-- Workspace manager and shared write locks
-              |-- Project A (files and WORKSPACE.md)
-              |-- Project B (files and WORKSPACE.md)
-              +-- Global assets and templates
-```
-
-### Ecosystem: `mixia-core` & `mixia-daemon`
-
-Mixia separates the headless agent kernel from host lifecycle and network-facing process supervision:
-
-- **`mixia-core` / `mixia-cli`** coordinates the local JSON-RPC 2.0 stdio server (`mixia-rpc`). Each kernel and each occupied worker slot runs model decisions in its own Node.js child process. Core owns private history, scheduling, authority, trusted tools and workspace locks. A child crash triggers cleanup of the affected subtree. Embedded callbacks run in the host by default.
-- **`mixia-daemon`** owns home initialization (`init`), daemon-managed provider secrets (`secrets.env`), bearer authentication and single-use WebSocket tickets, `mixia-core` version registry and atomic drain-and-swap switching, stdio process supervision, heartbeat monitoring, reconcilers, interrupted-session recovery (without replaying side effects), and the multi-client HTTP + WebSocket JSON-RPC 2.0 gateway.
-
-### Monorepo Packages
-
-Mixia is organized into nine TypeScript Yarn Classic workspaces grouped by architectural layer (`packages/core/*`, `packages/packs/*`, `packages/providers/*`, `packages/apps/*`) with strict project references and zero circular dependencies:
-
-| Layer | Package | Responsibility |
-|---|---|---|
-| Core | [`mixia-history`](packages/core/mixia-history) | Generic typed append-only JSON Lines streams, sequence indexing, bidirectional cursor pagination, and literal search |
-| Core | [`mixia-rpc`](packages/core/mixia-rpc) | Bidirectional JSON-RPC 2.0 JSON Lines transport: bounded framing, `rpc.hello` capability negotiation, deadlines, `rpc.cancel`, drain, and backpressure |
-| Core | [`mixia-core`](packages/core/mixia-core) | Provider- and UI-independent runtime: contracts, Zod 4 schemas, task registry, scheduler, syscalls, authorization, workspaces, locks, compaction, and recall |
-| Core | [`mixia-config`](packages/core/mixia-config) | Runtime TOML decoding/validation, worker/skill loading, and the authorized `config.global` pack |
-| Packs | [`mixia-fs`](packages/packs/mixia-fs) | Bounded UTF-8 filesystem tools (`fs.*`), lock tools, recoverable recycling, and SHA-256 `verify.asset` pack |
-| Packs | [`mixia-share`](packages/packs/mixia-share) | Directional cross-workspace native file transfers (`share.copy`, `share.move`) preserving binary payloads |
-| Providers | [`mixia-openai`](packages/providers/mixia-openai) | OpenAI Responses API and OpenAI-compatible Chat Completions provider adapters with structured message translation and usage reporting |
-| Apps | [`mixia-cli`](packages/apps/mixia-cli) | Lean headless JSON-RPC 2.0 core stdio server over `mixia-rpc`, `.cli.pid` lease, graceful `server.drain`, and 27+ API methods |
-| Apps | [`mixia-daemon`](packages/apps/mixia-daemon) | Host lifecycle manager: `init` home scaffolding, `secrets.env`, bearer auth, core version registry/switcher, process supervision, crash recovery, and HTTP + WebSocket gateway |
-
----
-
-<a id="quick-start"></a>
-
-## How to Use
-
-Start in the repository root with **Node.js 22.18+** and **Yarn Classic 1.22.x**. The steps below use Bash. You can check the daemon and list workspaces without a model API key.
-
-### 1. Build and initialize a private home
+Run these commands in Bash from the repository root with **Node.js 22.18+** and **Yarn Classic 1.22.x**. You can check the daemon without a model API key.
 
 ```bash
 yarn install --frozen-lockfile
 yarn build
 DATA_DIR="$PWD/.mixia"
 yarn daemon init --path "$DATA_DIR"
-```
-
-A successful build can be silent. Initialization prints the absolute path on stderr.
-
-```text
-Initialized Mixia home /home/sam/mixia/.mixia
-```
-
-Mixia generates root, worker and daemon TOML files from validated defaults and presets. Repeating init preserves edits. Set the host, port and workspace in [daemon/daemon.toml](docs/configuration.md). For model tasks, set `OPENAI_API_KEY` or the compatible endpoint and key in `$DATA_DIR/daemon/secrets.env` before starting.
-
-### 2. Start the daemon and check its status
-
-```bash
 yarn daemon run --path "$DATA_DIR" --detach
 yarn daemon status
 ```
 
-Each command prints one JSON record. Look for `"running":true` and `"state":"ready"`. This excerpt shows the fields you need to connect. Paths, process IDs and the assigned port may differ.
+Initialization creates missing files and preserves your edits. When the daemon is ready, both `run --detach` and `status` print a JSON record like this (shortened).
 
 ```json
-{"running":true,"state":"ready","pid":10272,"core_pid":14428,"url":"http://127.0.0.1:4789","home":"/home/sam/mixia/.mixia"}
+{"running":true,"state":"ready","pid":10272,"core_pid":14428,"url":"http://127.0.0.1:4789"}
 ```
 
-For foreground operation, omit `--detach`. The terminal displays the listener URL and token file path and stays open until Ctrl+C. Run only one instance per home. See [full output and npm equivalents](docs/daemon.md#manage-a-local-daemon).
-
-With npm, use `MIXIA_HOME="$DATA_DIR" npm run daemon -- init`, `MIXIA_HOME="$DATA_DIR" npm run daemon -- run --detach` and `npm run --silent daemon -- status`.
-
-### 3. Make your first request
-
-Use the URL from your own daemon. This example uses the default loopback address and generated token file.
+Use the `url` from your own status output to check the gateway.
 
 ```bash
 BASE_URL="http://127.0.0.1:4789"
 curl -fsS "$BASE_URL/healthz"
 ```
 
-```json
-{"status":"ok"}
-```
+A healthy gateway returns `{"status":"ok"}`.
 
-List workspaces over authenticated JSON-RPC. The token goes to curl through stdin.
+Omit `--detach` to run in the foreground. With npm, use `MIXIA_HOME="$DATA_DIR" npm run daemon -- run --detach`. See [all commands and expected output](docs/daemon.md#manage-a-local-daemon).
+
+## How to Use
+
+### List workspaces
+
+Send an authenticated JSON-RPC request to the running daemon. This example passes the generated token to curl through stdin.
 
 ```bash
 printf 'Authorization: Bearer %s\n' "$(<"$DATA_DIR/daemon/auth.token")" |
@@ -192,108 +66,69 @@ printf 'Authorization: Bearer %s\n' "$(<"$DATA_DIR/daemon/auth.token")" |
     --data '{"jsonrpc":"2.0","id":1,"method":"workspace.list"}'
 ```
 
-A fresh home returns the default workspace. For model tasks, use [the same endpoint with `kernel.start`, `task.wait` and permission decisions](docs/api.md#example-exchange).
+A new home starts with one project workspace.
 
 ```json
 {"jsonrpc":"2.0","result":["default"],"id":1}
 ```
 
-### 4. Restart or stop
+### Run a model task
 
-Use `--path "$DATA_DIR"` to target a specific home. Otherwise the CLI checks `MIXIA_HOME`, then remembers the last successful launch from the current directory.
+1. Edit `$DATA_DIR/config.toml`. Set the top-level `model`, then choose an [adapter](docs/configuration.md#model-provider) and add its `api_key` under `[provider]`.
+2. Run `yarn daemon restart` and reconnect using the returned URL.
+3. Follow the [JSON-RPC example](docs/api.md#example-exchange) to start a kernel, handle permission requests and wait for the result.
+
+### Manage the daemon
+
+Edit `$DATA_DIR/daemon/daemon.toml` to change the host, port or workspace.
 
 | Command | Expected result |
 |---|---|
-| `yarn daemon restart` | Reloads configuration and returns a ready snapshot with new daemon and core PIDs. |
-| `yarn daemon stop` | Drains the core and returns the stopped snapshot below. |
-| `yarn daemon status` after stop | Returns the same stopped snapshot. |
+| `yarn daemon status` | JSON with the current state, listener URL and process IDs |
+| `yarn daemon restart` | Reloaded configuration and new daemon and core PIDs |
+| `yarn daemon stop` | Graceful shutdown with `"running":false` and `"state":"stopped"` |
 
-After `yarn daemon restart` (excerpt)
-
-```json
-{"running":true,"state":"ready","pid":29292,"core_pid":19344,"url":"http://127.0.0.1:4789"}
-```
-
-After `yarn daemon stop`
-
-```json
-{"running":false,"state":"stopped","home":"/home/sam/mixia/.mixia","pid":null,"url":null}
-```
+These commands use `--path`, then `MIXIA_HOME`, then the last home launched from this directory.
 
 ### Example project
 
-To build a website with a kernel, put `logo.svg` in `$DATA_DIR/workspaces/global`. Stop the daemon before starting a standalone CLI in the same home. Set the provider key in the shell, then run Node directly.
+To [build a website over stdio](docs/clients.md#example-project), stop the daemon and start the CLI with the same `config.toml`.
 
 ```bash
 node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 ```
 
-The CLI waits for one JSON-RPC request per line. Follow the [stdio walkthrough](docs/clients.md) to check the heartbeat, submit the website task, handle permission requests and inspect the result in `$DATA_DIR/workspaces/website`.
+The CLI waits for one JSON-RPC request per line. It prints no prompt.
 
-## Embedding Mixia
+## Architecture
 
-Use [the Node.js example](docs/clients.md#embedding-mixia) to run a kernel in your application with a provider, filesystem tools and sharing abilities.
+Clients connect to `mixia-daemon` over HTTP or WebSocket, or directly to `mixia-cli` over stdio. Both use JSON-RPC 2.0.
 
-## Security & Runtime Boundaries
+- **Daemon** authenticates clients, supervises the core process and tracks interrupted sessions.
+- **Core** schedules tasks, enforces permissions, manages workspaces and keeps private task histories.
+- **Packs and providers** supply file operations, cross-workspace transfers and model access.
 
-Mixia is engineered for explicit, auditable trust boundaries:
-
-- **Single runtime per data directory**: The CLI acquires a `.cli.pid` process lease. Run multiple kernels inside one runtime instance (`kernel.start` / `runtime.start`). Use a separate `MIXIA_HOME` for each trust boundary.
-- **Runtime enforcement, not an OS sandbox**: Path resolution rejects directory traversal, absolute paths, non-portable names, and symlink/junction escapes—and locks, mutexes, and grants govern all operations through Mixia. External host processes can bypass them, so keep `$DATA_DIR` private and do not install untrusted packs.
-- **Private persistence**: History journals (`history/`) and session checkpoints (`workspaces/.runtime/`) are stored as plaintext JSON Lines/JSON files with restricted permissions (`0o700`/`0o600`). Resuming a session carries kernel history into a fresh task tree without replaying in-flight calls or restoring prior grants.
-- **Headless & local-only**: The CLI opens no network listening sockets and disables shell and script execution packs by default.
-- **Operational caveats**: Cancellation and timeouts rely on cooperative tools, in-flight model requests may overshoot token/cost budgets until usage is reported, and private journals and checkpoints still use synchronous persistence. Await runtime creation, kernel startup, configuration loading and all workspace I/O. Independent file operations can overlap. Fork and merge reserve the participating trees until cleanup finishes.
-
----
-
-## Project Status & Roadmap
-
-- **Phases 1–5 (Core, Syscalls, Abilities, Workspaces, Filesystem & Sharing)**: Implemented and covered by automated unit tests.
-- **Phases 6–7 (Model Adapters & Headless JSON-RPC 2.0 Server)**: Implemented across 7 packages and 27 JSON-RPC 2.0 methods, verified with scripted provider runs and unit tests.
-- **Phase 8 (Persistence, Context Compaction & Recall)**: Checkpoints, session resume/delete, deterministic compaction, persisted tool-result views (`view-*`), and bounded task-scoped recall are implemented.
-- **Phase 9** implements [filesystem write locks](docs/design/access.md#10-file-locking) (9.1), the [shared worker pool](docs/design/worker-and-container-sharing.md) (9.1a), bidirectional `mixia-rpc` transport (9.3), and [`mixia-daemon`](docs/daemon.md) (9.4) with home initialization (`init`), heartbeat supervision, crash recovery without auto-replay, version switching with rollback, `secrets.env` isolation, and a multi-client HTTP + WebSocket JSON-RPC 2.0 gateway. Planned work includes execution adapters (9.2), permission-isolated Bash, Python and Node.js Docker sandboxes (9.5–9.6), Git worktrees (9.7) and privileged host tools (9.8).
-- **Next milestones** include live multi-worker website MVP acceptance, long-session compaction benchmarks and machine-readable client schemas.
-
-See the full roadmap and verification records in [docs/plan.md](docs/plan.md#15-implementation-roadmap).
-
----
+Keep the data directory private. Session history is stored in plaintext. Mixia enforces permissions on operations routed through the runtime. Other host processes can still access files directly.
 
 ## Documentation
 
-| Document | Contents |
+| Topic | Guides |
 |---|---|
-| [Daemon Reference (`mixia-daemon`)](docs/daemon.md) | Home `init`, `daemon.toml`, `secrets.env`, bearer auth, version registry/switching, recovery, and HTTP/WS gateway |
-| [API Reference (JSON-RPC 2.0)](docs/api.md) | Wire protocol, error codes, notifications, batches, `rpc.hello`, `server.heartbeat`, `server.drain`, and all core methods |
-| [Data Directory & Configuration](docs/configuration.md) | `$DATA_DIR` layout, `config.toml`, context budgets, workers, skills, and `config.global` |
-| [Architecture & Roadmap](docs/plan.md) | Package layout, phase status, verification history, scenario checklist, and next steps |
-| [Agents, Tasks & Syscalls](docs/design/agents.md) | Kernel/worker model, task lifecycle, deliverables, recursive delegation, and core syscalls |
-| [Abilities, Workspaces & Files](docs/design/access.md) | Permission hierarchy, escalation, revocation, forks, three-way merges, and file locking |
-| [Context, Scheduling & Models](docs/design/runtime.md) | Context assembly, mailboxes, scheduler limits, event stream, and model/skill abstractions |
-| [Context Compression & Recall](docs/design/compression.md) | Immutable message journals, deterministic compaction, and permission-checked backward recall |
-| [Contributor Guidelines](AGENTS.md) | Project boundaries, functional/modular coding standards, verification order, and Commitizen checks |
+| Setup | [Daemon](docs/daemon.md) · [Models, workers and skills](docs/configuration.md) |
+| Clients | [JSON-RPC API](docs/api.md) · [stdio walkthrough](docs/clients.md) · [Embedding in Node.js](docs/clients.md#embedding-mixia) |
+| Internals | [Tasks and syscalls](docs/design/agents.md) · [Permissions and files](docs/design/access.md) · [Scheduling](docs/design/runtime.md) · [Context and recall](docs/design/compression.md) |
+| Project | [Packages and roadmap](docs/plan.md) · [Contributing](AGENTS.md) |
 
----
-
-## Development & Contributing
-
-Mixia follows strict functional and modular engineering standards enforced by TypeScript, ESLint (zero warnings), Prettier, and Commitizen:
-
-- Pure functions, composition, and typed factories—no classes or inheritance
-- Flat control flow (no nested loops or conditionals) with braced multi-line control bodies
-- Focused single-responsibility modules at or below 300 lines with descriptive comments on every function and export
-- Keep `README.md` and `README.zh-CN.md` synchronized when features, architecture, APIs, packages, configuration, or project status change
-- Conventional Commit messages validated via Commitizen (`cz check --message "<message>"`)
+## Development
 
 ```bash
-yarn typecheck      # Build and type-check all TypeScript project references
-yarn format         # Auto-fix ESLint issues and format with Prettier
-yarn lint           # Run ESLint with --max-warnings 0 (including custom documentation & control-flow rules)
-yarn format:check   # Verify Prettier formatting across the workspace
-yarn test           # Build all packages and run the Node.js unit test suite
+yarn typecheck
+yarn format
+yarn lint
+yarn format:check
+yarn test
 ```
-
----
 
 ## License
 
-Released under the [MIT License](LICENSE).
+[MIT](LICENSE)

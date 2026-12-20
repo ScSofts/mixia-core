@@ -21,7 +21,6 @@ export interface DaemonEvent {
         | 'core_version_switched'
         | 'session_interrupted'
         | 'recovery_write_failed'
-        | 'secrets_reloaded'
     time: number
     state: SupervisorState
     version?: string
@@ -31,7 +30,6 @@ export interface DaemonEvent {
     delay_ms?: number
     attempt?: number
     session?: InterruptedSessionRecord
-    keys?: string[]
 }
 
 /** Operational status snapshot returned by daemon.status. */

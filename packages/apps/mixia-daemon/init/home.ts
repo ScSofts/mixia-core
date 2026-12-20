@@ -5,7 +5,6 @@ import { checkRpc, rpcError } from 'mixia-rpc'
 import { initialConfiguration } from 'mixia-config'
 import { defaultDaemonToml, type DaemonSettingsOverrides } from '../config/schema.js'
 import { generateToken } from '../security/auth.js'
-import { initialSecrets } from '../security/secrets.js'
 import { initialRegistry } from '../versions/registry.js'
 
 const templateDir = fileURLToPath(new URL('../../template/', import.meta.url))
@@ -21,7 +20,6 @@ export interface InitializedHome {
     root: string
     daemonDir: string
     daemonConfig: string
-    secretsFile: string
     tokenFile: string
     versionsFile: string
 }
@@ -109,7 +107,7 @@ export async function initializeData(directory: string): Promise<string> {
 
 /**
  * Initialize both the Mixia core data directory and daemon-managed configuration,
- * private secrets file, bearer token and initial core version registry.
+ * bearer token and initial core version registry.
  * Preserves existing user files when run again.
  */
 export async function initializeHome(
@@ -122,15 +120,13 @@ export async function initializeHome(
     await ensureDirectory(daemonDir)
 
     const daemonConfig = join(daemonDir, 'daemon.toml')
-    const secretsFile = join(daemonDir, 'secrets.env')
     const tokenFile = join(daemonDir, 'auth.token')
     const versionsFile = join(daemonDir, 'versions.json')
     const entry = resolve(options.coreEntry ?? defaultCoreEntry())
 
-    await ensureFile(secretsFile, initialSecrets())
     await ensureFile(tokenFile, generateToken(32) + '\n')
     await ensureFile(versionsFile, JSON.stringify(initialRegistry(entry), null, 2) + '\n')
     await ensureFile(daemonConfig, toml)
 
-    return { root, daemonDir, daemonConfig, secretsFile, tokenFile, versionsFile }
+    return { root, daemonDir, daemonConfig, tokenFile, versionsFile }
 }

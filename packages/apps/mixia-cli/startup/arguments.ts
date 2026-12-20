@@ -10,15 +10,6 @@ const flags = z.strictObject({
     help: z.boolean().optional(),
 })
 const cliArgs = z.strictObject({ values: flags, positionals: workspaceId.array().max(1) })
-const price = nonempty.transform(Number).pipe(z.number().nonnegative())
-const environment = z
-    .object({
-        MIXIA_HOME: nonempty.optional(),
-        MIXIA_INPUT_PRICE: price.optional(),
-        MIXIA_OUTPUT_PRICE: price.optional(),
-        MIXIA_CHAT_KEY: nonempty.optional(),
-    })
-    .refine((env) => (env.MIXIA_INPUT_PRICE === undefined) === (env.MIXIA_OUTPUT_PRICE === undefined))
 
 /** Parse command-line flags for the headless JSON-RPC 2.0 core server. */
 export function parseOptions() {
@@ -32,15 +23,4 @@ export function parseOptions() {
     const { values, positionals } = validate(cliArgs, parsed, usage, 'CONFIG')
 
     return { ...values, workspace: positionals[0] }
-}
-
-/** Validate provider credentials and paired pricing inputs before creating a model. */
-export function readEnvironment() {
-    const env = validate(environment, process.env, 'environment', 'CONFIG')
-    const prices =
-        env.MIXIA_INPUT_PRICE !== undefined && env.MIXIA_OUTPUT_PRICE !== undefined
-            ? { input: env.MIXIA_INPUT_PRICE, output: env.MIXIA_OUTPUT_PRICE }
-            : undefined
-
-    return { prices, apiKey: env.MIXIA_CHAT_KEY }
 }

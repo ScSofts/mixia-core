@@ -1,29 +1,15 @@
 # Mixia 客户端示例
 
-运行以下示例前，请先[构建并初始化数据目录](../README.zh-CN.md#使用指南)。
+运行以下示例前，请先[构建并初始化数据目录](../README.zh-CN.md#快速开始)。
 在仓库根目录设置 `DATA_DIR="$PWD/.mixia"` 后执行命令。
 
 ## 通过 stdio 使用无头 CLI
 
-如果守护进程正在使用该数据目录，请先停止它。选择下方一种模型服务，直接使用 Node 启动，让 stdout 只包含 JSON-RPC 消息。服务器会等待输入，不显示提示符。
-
-**OpenAI Responses API：**
+先在 `$DATA_DIR/config.toml` 中[配置模型、适配器和密钥](configuration.md#model-provider)。如果守护进程正在使用该目录，请先停止它。直接启动 Node 后，服务器会等待输入，stdout 只输出 JSON-RPC 消息。
 
 ```bash
-export OPENAI_API_KEY='<your-api-key>'
 node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 ```
-
-**OpenAI 兼容 Chat Completions 接口：**
-
-```bash
-export MIXIA_CHAT_ENDPOINT='https://your-provider.example/v1/chat/completions'
-export MIXIA_MODEL='your-model-name'
-export MIXIA_CHAT_KEY='<optional-api-key>'
-node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
-```
-
-可选设置 `MIXIA_INPUT_PRICE` 与 `MIXIA_OUTPUT_PRICE`（每百万 Token 单价）以启用费用统计与预算限制。`OPENAI_API_KEY` 绝不会被转发给 `MIXIA_CHAT_ENDPOINT`。完整配置与守护进程网关说明见 [docs/configuration.md](configuration.md) 与 [docs/daemon.md](daemon.md)。
 
 ### 使用 `server.heartbeat` 检查连接
 
@@ -73,13 +59,16 @@ node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 import { createRuntime } from 'mixia-core'
 import { filesystem, verification } from 'mixia-fs'
 import { sharing } from 'mixia-share'
-import { openAI } from 'mixia-openai'
+import { loadConfiguration } from 'mixia-config'
+import { chatCompletions, openAI } from 'mixia-openai'
 
-const model = 'gpt-4.1-mini'
+const { model, provider } = await loadConfiguration('.mixia')
+const { adapter, api_key, ...options } = provider
+const connect = { 'openai-responses': openAI, 'chat-completions': chatCompletions }[adapter]
 const runtime = await createRuntime({
     directory: '.mixia/workspaces',
     model,
-    models: { [model]: openAI() },
+    models: { [model]: connect({ ...options, apiKey: api_key }) },
     limits: { depth: 4, concurrency: 3, rounds: 40, tokens: 100_000 },
 })
 

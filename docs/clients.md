@@ -1,29 +1,15 @@
 # Mixia client examples
 
-[Build and initialize the home](../README.md#how-to-use) before running these examples.
+[Build and initialize the home](../README.md#quick-start) before running these examples.
 Run the commands from the repository root with `DATA_DIR="$PWD/.mixia"`.
 
 ## Using the headless CLI over stdio
 
-Stop the daemon first if it owns this home. Choose one provider below. Launch Node directly so stdout contains only JSON-RPC messages. The server waits for input without a prompt.
-
-**OpenAI Responses API:**
+[Configure the model, adapter and key](configuration.md#model-provider) in `$DATA_DIR/config.toml`. Stop the daemon if it owns this home. Launch Node directly so stdout contains only JSON-RPC messages. The server waits for input without a prompt.
 
 ```bash
-export OPENAI_API_KEY='<your-api-key>'
 node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 ```
-
-**OpenAI-compatible Chat Completions endpoint:**
-
-```bash
-export MIXIA_CHAT_ENDPOINT='https://your-provider.example/v1/chat/completions'
-export MIXIA_MODEL='your-model-name'
-export MIXIA_CHAT_KEY='<optional-api-key>'
-node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
-```
-
-Optional pricing variables `MIXIA_INPUT_PRICE` and `MIXIA_OUTPUT_PRICE` (currency units per million tokens) enable runtime cost tracking and budget enforcement. The OpenAI key is never forwarded to `MIXIA_CHAT_ENDPOINT`. See [docs/configuration.md](configuration.md) and [docs/daemon.md](daemon.md) for all TOML settings, secrets handling, worker presets, and gateway endpoints.
 
 ### Check the connection with `server.heartbeat`
 
@@ -73,13 +59,16 @@ The reply stays pending until the task finishes. Watch for `runtime.event` notif
 import { createRuntime } from 'mixia-core'
 import { filesystem, verification } from 'mixia-fs'
 import { sharing } from 'mixia-share'
-import { openAI } from 'mixia-openai'
+import { loadConfiguration } from 'mixia-config'
+import { chatCompletions, openAI } from 'mixia-openai'
 
-const model = 'gpt-4.1-mini'
+const { model, provider } = await loadConfiguration('.mixia')
+const { adapter, api_key, ...options } = provider
+const connect = { 'openai-responses': openAI, 'chat-completions': chatCompletions }[adapter]
 const runtime = await createRuntime({
     directory: '.mixia/workspaces',
     model,
-    models: { [model]: openAI() },
+    models: { [model]: connect({ ...options, apiKey: api_key }) },
     limits: { depth: 4, concurrency: 3, rounds: 40, tokens: 100_000 },
 })
 

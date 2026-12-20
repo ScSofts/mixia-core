@@ -1,5 +1,4 @@
 import { rpcError } from 'mixia-rpc'
-import { loadSecretsFile, summarizeSecrets, type SecretMap } from '../security/secrets.js'
 import type { CoreVersionTarget, VersionRegistry } from '../versions/registry.js'
 import type { RestartPolicySnapshot } from './backoff.js'
 import type { DaemonEvent, SupervisorState, SupervisorStatus, VersionSwitchResult } from './events.js'
@@ -145,24 +144,4 @@ export function buildSupervisorStatus(params: {
         circuit_open: params.metrics.tripped,
         recoverable_sessions: params.recoverableSessions,
     }
-}
-
-/** Reload secrets.env, notify observers and optionally restart the active core process. */
-export async function reloadCoreSecrets(params: {
-    secretsFile: string
-    hasActiveCore: boolean
-    restartRequested?: boolean
-    applySecrets: (secrets: SecretMap) => void
-    emit: (event: Omit<DaemonEvent, 'time' | 'state'>) => void
-    restartCore: () => Promise<unknown>
-}) {
-    const updated = await loadSecretsFile(params.secretsFile)
-    params.applySecrets(updated)
-    const keys = summarizeSecrets(updated)
-    params.emit({ type: 'secrets_reloaded', keys })
-    if (!params.restartRequested || !params.hasActiveCore) {
-        return { keys, restarted: false }
-    }
-    await params.restartCore()
-    return { keys, restarted: true }
 }

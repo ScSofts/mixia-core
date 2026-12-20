@@ -1,9 +1,8 @@
 import { checkRpc, rpcError, type RpcCallOptions } from 'mixia-rpc'
 import type { SupervisorConfig } from '../config/schema.js'
-import { loadSecretsFile, summarizeSecrets, type SecretMap } from '../security/secrets.js'
 import type { CoreVersionTarget, VersionRegistry } from '../versions/registry.js'
 import type { DaemonEvent, SupervisorState } from './events.js'
-import { executeVersionSwitch, recordCoreCallEffects, reloadCoreSecrets } from './lifecycle.js'
+import { executeVersionSwitch, recordCoreCallEffects } from './lifecycle.js'
 import type { ManagedCoreProcess } from './process.js'
 import type { ReconcileReason } from './reconcile.js'
 import type { RecoveryStore } from './recovery.js'
@@ -11,7 +10,6 @@ import type { RecoveryStore } from './recovery.js'
 /** Internal supervisor primitives wired into public control operations. */
 export interface ControlDependencies {
     config: SupervisorConfig
-    secretsFile: string
     registry: VersionRegistry
     recovery: RecoveryStore
     serialize: <T>(work: () => Promise<T>) => Promise<T>
@@ -19,8 +17,6 @@ export interface ControlDependencies {
     setState: (state: SupervisorState) => void
     setShuttingDown: (value: boolean) => void
     getCurrent: () => ManagedCoreProcess | undefined
-    getSecrets: () => SecretMap
-    setSecrets: (secrets: SecretMap) => void
     clearRestartTimer: () => void
     resetRecovery: () => void
     stopCurrent: (drainTimeoutMs: number) => Promise<{ drained: boolean; cancelled_kernels: number }>
@@ -32,16 +28,15 @@ export interface ControlDependencies {
     emit: (event: Omit<DaemonEvent, 'time' | 'state'>) => void
 }
 
-/** Build the serialized public lifecycle, version-switch, secret-reload and RPC proxy methods. */
+/** Build the serialized public lifecycle, version-switch and RPC proxy methods. */
 export function createSupervisorControls(deps: ControlDependencies) {
-    /** Load secrets and start the active core version cleanly. */
+    /** Start the active core version cleanly. */
     function start() {
         return deps.serialize(async () => {
             const current = deps.getState()
             checkRpc(current === 'stopped' || current === 'degraded', 'Supervisor already active', 'BUSY')
             deps.setShuttingDown(false)
             deps.clearRestartTimer()
-            deps.setSecrets(await loadSecretsFile(deps.secretsFile))
             await deps.launchTarget(deps.registry.active(), 'startup')
         })
     }
@@ -63,14 +58,13 @@ export function createSupervisorControls(deps: ControlDependencies) {
         })
     }
 
-    /** Reset circuit breaker, reload secrets and drain-and-restart core cleanly. */
+    /** Reset the circuit breaker and restart the core with fresh configuration. */
     function restart(timeoutMs = deps.config.drain_timeout_ms) {
         return deps.serialize(async () => {
             deps.setShuttingDown(false)
             deps.resetRecovery()
             const previousPid = deps.getCurrent()?.pid
             await deps.stopCurrent(timeoutMs)
-            deps.setSecrets(await loadSecretsFile(deps.secretsFile))
             const proc = await deps.launchTarget(deps.registry.active(), 'restart', previousPid)
             return { restarted: true as const, version: proc.versionId, pid: proc.pid ?? null }
         })
@@ -98,18 +92,6 @@ export function createSupervisorControls(deps: ControlDependencies) {
         })
     }
 
-    /** Reload secrets.env and optionally trigger a serialized restart of the active core. */
-    function reloadSecrets(reloadOptions: { restart?: boolean } = {}) {
-        return reloadCoreSecrets({
-            secretsFile: deps.secretsFile,
-            hasActiveCore: deps.getCurrent() !== undefined,
-            restartRequested: reloadOptions.restart,
-            applySecrets: deps.setSecrets,
-            emit: deps.emit,
-            restartCore: restart,
-        })
-    }
-
     /** Forward one RPC call to the ready core process and record recovery side effects. */
     async function callCore<T = unknown>(
         method: string,
@@ -132,9 +114,6 @@ export function createSupervisorControls(deps: ControlDependencies) {
         stop,
         restart,
         switchVersion,
-        reloadSecrets,
-        /** Return configured provider secret key names without exposing values. */
-        secretKeys: () => summarizeSecrets(deps.getSecrets()),
         callCore,
     }
 }

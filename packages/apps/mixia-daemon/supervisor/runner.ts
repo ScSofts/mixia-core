@@ -1,5 +1,5 @@
 import type { SupervisorConfig } from '../config/schema.js'
-import { buildCoreEnvironment, type SecretMap } from '../security/secrets.js'
+import { buildCoreEnvironment } from '../security/environment.js'
 import type { CoreVersionTarget } from '../versions/registry.js'
 import type { DaemonEvent, SupervisorState } from './events.js'
 import { createHeartbeatMonitor, type HeartbeatMonitor, type HeartbeatSnapshot } from './heartbeat.js'
@@ -35,7 +35,6 @@ export interface LaunchParams {
     previousPid?: number
     dataDir: string
     config: SupervisorConfig
-    secrets: SecretMap
     baseEnv?: NodeJS.ProcessEnv
     reconcilers: readonly Reconciler[]
     recovery: RecoveryStore
@@ -64,7 +63,7 @@ export async function launchVerifiedCore(
         target: params.target,
         dataDir: params.dataDir,
         workspace: params.config.workspace,
-        env: buildCoreEnvironment(params.secrets, params.baseEnv),
+        env: buildCoreEnvironment(params.baseEnv),
         stderrLimit: params.config.stderr_buffer_lines,
         onNotification: params.onNotification,
         /** Forward child exit notifications paired with the exiting process handle. */

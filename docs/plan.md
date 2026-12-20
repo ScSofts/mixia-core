@@ -30,7 +30,7 @@ project references. Each package exposes its public API through `index.ts`.
 | `mixia-share` | `packages/packs/mixia-share` | `transfer` determines the direction and permissions for cross-workspace transfers. |
 | `mixia-openai` | `packages/providers/mixia-openai` | `provider` converts model requests, validates responses and reports usage. |
 | `mixia-cli` | `packages/apps/mixia-cli` | Lean headless JSON-RPC 2.0 core stdio server (`mixia-rpc`), process lease and API method wiring. |
-| `mixia-daemon` | `packages/apps/mixia-daemon` | Local management (`init`, `run`, `status`, `restart`, `stop`), `daemon.toml`, `secrets.env`, bearer auth, core version registry/switcher, process supervision, crash recovery and multi-client HTTP + WebSocket gateway. |
+| `mixia-daemon` | `packages/apps/mixia-daemon` | Local management (`init`, `run`, `status`, `restart`, `stop`), `daemon.toml`, bearer auth, core version registry/switcher, process supervision, crash recovery and multi-client HTTP + WebSocket gateway. |
 
 The [task registry](../packages/core/mixia-core/task/registry.ts) tracks ownership and lifecycle.
 [Task state](../packages/core/mixia-core/task/state.ts) holds private mailboxes.
@@ -138,7 +138,7 @@ and [write scopes](design/access.md#10-file-locking).
 | 9.1a | Local CLI agent processes and a shared worker pool. Verify one-slot delegation, deadlock detection, fair admission, resizing and isolated crashes. |
 | 9.2 | Inject execution contracts into core. Verify authorization, cancellation and cleanup with a fake adapter. |
 | 9.3 | **Done.** Extracted `mixia-rpc` with capability negotiation (`rpc.hello`), bounded bidirectional calls, deadlines, `rpc.cancel`, backpressure and backwards compatibility for existing clients. |
-| 9.4 | **Done.** Built `mixia-daemon` with home initialization (`init`), supervision, heartbeats, backoff/circuit breaker, reconcilers, interrupted-session recovery without side-effect replay, version registry/switching with rollback, `secrets.env` isolation and authenticated multi-client HTTP + WebSocket gateway. |
+| 9.4 | **Done.** Built `mixia-daemon` with home initialization (`init`), supervision, heartbeats, backoff/circuit breaker, reconcilers, interrupted-session recovery without side-effect replay, version registry/switching with rollback, transport environment filtering and authenticated multi-client HTTP + WebSocket gateway. |
 | 9.5 | Add `mixia-sandbox` with Bash. Verify read-only defaults, writable scopes, mount replacement and descendant termination. |
 | 9.6 | Add Python and Node.js with independent resource and network policies. Verify incompatible tasks cannot share containers. |
 | 9.7 | Introduce Git worktrees. Preserve uncommitted changes, lineage, protected files and merge conflict semantics. |

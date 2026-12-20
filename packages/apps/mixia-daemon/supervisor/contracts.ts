@@ -8,7 +8,6 @@ import type { RecoveryStore } from './recovery.js'
 /** Configures the mixia-daemon process supervisor. */
 export interface SupervisorOptions {
     dataDir: string
-    secretsFile: string
     config: SupervisorConfig
     registry: VersionRegistry
     recovery: RecoveryStore
@@ -32,10 +31,6 @@ export interface Supervisor {
         versionId: string,
         options?: { drainTimeoutMs?: number; rollbackOnFailure?: boolean },
     ): Promise<VersionSwitchResult>
-    /** Reload secrets.env from disk and optionally drain-and-restart core to apply changes. */
-    reloadSecrets(options?: { restart?: boolean }): Promise<{ keys: string[]; restarted: boolean }>
-    /** Return configured provider secret key names without exposing values. */
-    secretKeys(): string[]
     /** Forward one JSON-RPC 2.0 call to the running mixia-cli instance when ready. */
     callCore<T = unknown>(
         method: string,

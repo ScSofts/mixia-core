@@ -1,4 +1,3 @@
-import type { SecretMap } from '../security/secrets.js'
 import type { CoreVersionTarget } from '../versions/registry.js'
 import type { Supervisor, SupervisorOptions } from './contracts.js'
 import { createSupervisorControls } from './controls.js'
@@ -34,7 +33,6 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
     let monitor: HeartbeatMonitor | undefined
     let lastHeartbeat: HeartbeatSnapshot | undefined
     let lastStderr: string[] = []
-    let secrets: SecretMap = {}
     let shuttingDown = false
     let intendedStop: ManagedCoreProcess | undefined
 
@@ -112,7 +110,6 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
             previousPid,
             dataDir: options.dataDir,
             config: options.config,
-            secrets,
             baseEnv: options.baseEnv,
             reconcilers,
             recovery: options.recovery,
@@ -186,7 +183,6 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
 
     const controls = createSupervisorControls({
         config: options.config,
-        secretsFile: options.secretsFile,
         registry: options.registry,
         recovery: options.recovery,
         serialize,
@@ -199,12 +195,6 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
         },
         /** Read the currently managed core process handle. */
         getCurrent: () => current,
-        /** Read the latest loaded secrets map. */
-        getSecrets: () => secrets,
-        /** Replace the active secrets map. */
-        setSecrets: (next) => {
-            secrets = next
-        },
         clearRestartTimer: recoveryLoop.clearTimer,
         resetRecovery: recoveryLoop.reset,
         stopCurrent,
