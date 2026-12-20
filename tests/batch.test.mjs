@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { unlink, writeFile } from 'node:fs/promises'
 import { createRuntime } from 'mixia-core'
 import { filesystem } from 'mixia-fs'
-import { createApi } from '../packages/mixia-cli/dist/api/index.js'
+import { createApi } from '../packages/apps/mixia-cli/dist/api/index.js'
 import { temporaryDirectory } from './fixture.mjs'
 
 /** Build a single tool-call response for scripted runtime tests. */
@@ -20,7 +20,7 @@ test('batch reads the start and finish lines in one tool call and enforces confl
     /** Drive initial fs.read, batched start/finish line reads, mutation conflict and revocation. */
     async function step(task, results) {
         if (task.rounds === 1) {
-            return call('fs.read', { workspace: 'current', path: 'log.txt' })
+            return call('call', { name: 'fs.read', args: { workspace: 'current', path: 'log.txt' } })
         }
         if (task.rounds === 2) {
             const initial = results[0].result
@@ -118,7 +118,7 @@ test('persisted file views survive session resume while unchanged and return CON
         /** Capture a persisted file-backed view call_id from fs.read. */
         executor: async ({ task, results }) => {
             if (task.rounds === 1) {
-                return call('fs.read', { workspace: 'current', path: 'data.txt' })
+                return call('call', { name: 'fs.read', args: { workspace: 'current', path: 'data.txt' } })
             }
             fileCallId = results[0].result.call_id
             return done

@@ -3,9 +3,13 @@ import { test } from 'node:test'
 import process from 'node:process'
 import { URL } from 'node:url'
 import { createRuntime, defaults, processAgents } from 'mixia-core'
-import { createScheduler } from '../packages/mixia-core/dist/scheduler/admission.js'
-import { createApi } from '../packages/mixia-cli/dist/api/index.js'
+import { filesystem } from 'mixia-fs'
+import { createScheduler } from '../packages/core/mixia-core/dist/scheduler/admission.js'
+import { createApi } from '../packages/apps/mixia-cli/dist/api/index.js'
 import { temporaryDirectory } from './fixture.mjs'
+
+const kernelFixture = new URL('./fixtures/kernel.mjs', import.meta.url)
+const workerFixture = new URL('./fixtures/worker.mjs', import.meta.url)
 
 test(
     'a single slot rotates across queued kernel families and skips cancelled work',
@@ -46,20 +50,29 @@ test(
     },
 )
 
-/** Use real forked agents and a single reclaimable worker slot. */
-async function isolated(t, ms = 20000) {
+/** Create a runtime backed by separate kernel and reusable worker processes. */
+async function isolated(t, ms = 20000, extraLimits = {}) {
     const runtime = await createRuntime({
         directory: temporaryDirectory(t),
-        limits: { workers: 1, rounds: 5 },
-        agentFactory: processAgents(new URL('./fixtures/agent.mjs', import.meta.url), {}, ms),
+        limits: { workers: 1, rounds: 10, ...extraLimits },
+        processAgents: processAgents({
+            kernel: kernelFixture,
+            worker: workerFixture,
+            settings: {},
+            deadlineMs: ms,
+        }),
     })
+    runtime.catalog.register(filesystem(runtime.storage))
     const api = await createApi(runtime, 'work')
-    t.after(api.close)
+    t.after(async () => {
+        await api.close()
+        await runtime.close()
+    })
     return { runtime, api }
 }
 
 test(
-    'one worker permits five nested delegations, isolating all decisions from the coordinator',
+    'one reusable worker process handles five nested delegations while kernels run in dedicated processes',
     { timeout: 60000 },
     async (t) => {
         const { runtime, api } = await isolated(t)
@@ -67,12 +80,48 @@ test(
         const result = await runtime.wait(tid)
         assert.equal(result.status, 'accepted', result.error)
         const pids = JSON.parse(result.deliverable.summary)
-        assert.equal(new Set([process.pid, ...pids]).size, 7)
+        assert.equal(pids.length, 6)
+        const [kernelPid, ...workerPids] = pids
+        assert.notEqual(kernelPid, process.pid)
+        assert.equal(new Set(workerPids).size, 1)
+        assert.notEqual(workerPids[0], kernelPid)
+        assert.notEqual(workerPids[0], process.pid)
         assert.deepEqual(
             runtime.tree(tid).map((item) => item.status),
             Array(6).fill('accepted'),
         )
-        assert.deepEqual(api.dispatch('worker.pool', {}), { maximum: 1, busy: 0, allocated: 0 })
+        assert.deepEqual(api.dispatch('worker.pool.status', {}), { maximum: 1, busy: 0, allocated: 1 })
+    },
+)
+
+test(
+    'idle worker reuse replaces conversation context and ability permissions and runs local context recall',
+    { timeout: 60000 },
+    async (t) => {
+        const { runtime, api } = await isolated(t)
+        const { tid } = await api.dispatch('kernel.start', {
+            prompt: 'reuse-check',
+            abilities: ['fs.read.workspace'],
+        })
+        const result = await runtime.wait(tid)
+        assert.equal(result.status, 'accepted', result.error)
+        const report = JSON.parse(result.deliverable.summary)
+        assert.notEqual(report.kernelPid, process.pid)
+        assert.equal(report.first.pid, report.second.pid)
+        assert.notEqual(report.first.pid, report.kernelPid)
+        assert.deepEqual(report.first.abilities, ['fs.read.workspace'])
+        assert.ok(report.first.abilityTools.includes('fs.read'))
+        assert.deepEqual(report.second.abilities, [])
+        assert.deepEqual(report.second.abilityTools, [])
+        assert.equal(report.second.leakedSecretA, false)
+        assert.equal(report.second.denied, 'DENIED')
+
+        const ctx = await api.dispatch('kernel.start', { prompt: 'context-check', abilities: [] })
+        const ctxResult = await runtime.wait(ctx.tid)
+        assert.equal(ctxResult.status, 'accepted', ctxResult.error)
+        const ctxReport = JSON.parse(ctxResult.deliverable.summary)
+        assert.notEqual(ctxReport.pid, process.pid)
+        assert.ok(ctxReport.records >= 1)
     },
 )
 
@@ -150,10 +199,14 @@ test(
         const a = await runtime.start('work', 'a')
         await first.promise
         const b = await runtime.start('work', 'b')
-        assert.throws(() => api.dispatch('worker.resize', { maximum: 0 }), { code: 'INVALID' })
-        api.dispatch('worker.resize', { maximum: 2 })
+        assert.throws(() => api.dispatch('worker.pool.resize', { maximum: 0 }), { code: 'INVALID' })
+        api.dispatch('worker.pool.resize', { maximum: 2 })
         await second.promise
-        assert.deepEqual(api.dispatch('worker.resize', { maximum: 1 }), { maximum: 1, allocated: 2, busy: 2 })
+        assert.deepEqual(api.dispatch('worker.pool.resize', { maximum: 1 }), {
+            maximum: 1,
+            allocated: 2,
+            busy: 2,
+        })
         gate.resolve()
         const results = await Promise.all([runtime.wait(a), runtime.wait(b)])
         assert.deepEqual(
@@ -165,11 +218,10 @@ test(
 )
 
 test(
-    'invalid model responses retain their provider code and runtime shutdown drains agents',
+    'invalid model responses retain their provider code and runtime shutdown closes idle workers',
     { timeout: 20000 },
     async (t) => {
         const { runtime } = await isolated(t)
-        t.after(runtime.close)
         const invalid = await runtime.start('work', 'invalid-model')
         assert.equal((await runtime.wait(invalid)).error_code, 'PROVIDER')
         const active = await runtime.start('work', 'hang')
@@ -177,14 +229,20 @@ test(
         assert.equal(runtime.close(), shutdown)
         await shutdown
         assert.equal((await runtime.wait(active)).status, 'cancelled')
+        assert.equal(runtime.workerPool.status().allocated, 0)
         await assert.rejects(runtime.start('work', '0'), { code: 'CANCELLED' })
     },
 )
 
-test('a missing agent module fails the task and permits shutdown', { timeout: 15000 }, async (t) => {
+test('a missing kernel module fails the task and permits shutdown', { timeout: 15000 }, async (t) => {
     const runtime = await createRuntime({
         directory: temporaryDirectory(t),
-        agentFactory: processAgents(new URL('./fixtures/missing-agent.mjs', import.meta.url), {}, 10000),
+        processAgents: processAgents({
+            kernel: new URL('./fixtures/missing-kernel.mjs', import.meta.url),
+            worker: workerFixture,
+            settings: {},
+            deadlineMs: 10000,
+        }),
     })
     t.after(runtime.close)
     await runtime.storage.create('work')

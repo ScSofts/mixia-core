@@ -6,6 +6,7 @@
 - Keep the runtime independent of providers, packs and interfaces. Use typed factories and inject trusted extensions through core contracts.
 - Keep Mixia headless. Reserve server stdout for the JSON-RPC 2.0 (JSON Lines) protocol in docs/api.md. Clients own presentation.
 - Enforce task ownership, ability checks, path isolation and cancellation in runtime code. Never rely on prompts for enforcement.
+- Register only task-scoped primitives as syscalls. Route pack tools through `call` and `call-batch`. Keep workspace administration in the user-facing runtime API, including listing, creating, forking and merging. Never expose it through kernel tools, batch steps or spawn options. Any future delegated access must use an explicitly authorized ability calling the API. Review the syscall inventory test whenever adding a primitive.
 - Keep task conversations private. Publish only operational metadata and submitted results.
 - Follow `docs/plan.md` for scenarios.
 - Leave backup/legacy independent of this implementation.
@@ -15,6 +16,7 @@
 - Break features into the smallest cohesive functions and modules. Group related files in the directory for their responsibility. Keep package entry points focused on the public API.
 - Give each module one responsibility. Consolidate related helpers and keep implementation files out of unrelated directories and package roots.
 - Centralize repeated logic in one shared implementation. Reuse it at every call site.
+- Generate configuration files from the same typed defaults, schemas and presets used at runtime. Validate the data and use a format serializer. Never duplicate defaults in handwritten configuration templates or interpolate values into configuration text. Preserve existing user files on reinitialization and test that generated settings load correctly.
 - Keep each file at or below 300 lines, including comments and blank lines. The only exception is a single long algorithm that must stay together. Move unrelated code out of that file.
 
 ## Functional programming and control flow

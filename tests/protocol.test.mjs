@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import { PassThrough } from 'node:stream'
 import { createRuntime } from 'mixia-core'
 import { z } from 'zod'
-import { cli } from '../packages/mixia-cli/dist/cli.js'
-import { createApi } from '../packages/mixia-cli/dist/api/index.js'
-import { createReceiver } from '../packages/mixia-cli/dist/protocol/requests.js'
-import { encode, RPC_ERRORS } from '../packages/mixia-cli/dist/protocol/messages.js'
+import { cli } from '../packages/apps/mixia-cli/dist/cli.js'
+import { createApi } from '../packages/apps/mixia-cli/dist/api/index.js'
+import { createReceiver } from '../packages/apps/mixia-cli/dist/protocol/requests.js'
+import { encode, RPC_ERRORS } from '../packages/apps/mixia-cli/dist/protocol/messages.js'
 import { temporaryDirectory } from './fixture.mjs'
 
 /** Collect decoded JSON-RPC lines emitted by the protocol receiver. */
@@ -195,7 +195,7 @@ test('cli streams runtime.event notifications and serves concurrent heartbeat du
     send({
         jsonrpc: '2.0',
         id: 'approve',
-        method: 'permission.decide',
+        method: 'permission.request.decide',
         params: { request_id: requested.params.request_id, approve: true },
     })
     const decided = await reader.next((m) => m.id === 'approve')

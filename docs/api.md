@@ -1,9 +1,16 @@
 # Mixia local API (JSON-RPC 2.0)
 
-Build with `yarn build`. [Initialize the data directory](configuration.md) once, then
-launch `node packages/mixia-cli/bin.js --path <directory> [workspace]` as a child
-process. The positional workspace overrides `workspace` in `config.toml`. The server
-creates the selected workspace if needed. Startup failures go to stderr and exit
+From the repository root, set `DATA_DIR="$PWD/.mixia"` and [initialize the Mixia home](configuration.md) once with
+`yarn daemon init --path "$DATA_DIR"` or `MIXIA_HOME="$DATA_DIR" npm run daemon -- init`.
+For HTTP or WebSocket clients, start the [daemon](daemon.md) with
+`yarn daemon run --path "$DATA_DIR"` or `MIXIA_HOME="$DATA_DIR" npm run daemon -- run`.
+The foreground process prints its listener URL and token file path on stderr.
+See [sample startup output](daemon.md#expected-command-output) and the
+[authenticated workspace request](../README.md#how-to-use).
+
+For stdio clients, stop any daemon using that home first. Launch `node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" [workspace]`
+directly as a child process. The positional workspace overrides `workspace` in `config.toml`. The
+server creates the selected workspace if needed. Startup failures go to stderr and exit
 nonzero. Use Node directly to keep package manager logs off stdout.
 
 The process serves one trusted client over standard streams. The client can inspect
@@ -11,9 +18,9 @@ all workspaces, grant abilities and resume saved sessions in this home. Keep the
 streams private. The process opens no network listener. Use a separate `MIXIA_HOME`
 for each trust boundary.
 
-The [planned daemon](design/agents.md#21-process-model-and-crash-recovery) will use
-this interface for supervision, including `server.heartbeat` and `session.resume`.
-The current server requires no daemon.
+[`mixia-daemon`](daemon.md) supervises this interface over `mixia-rpc` stdio, using
+`rpc.hello`, `server.heartbeat`, `server.drain` and `session.resume`. Standalone trusted
+local clients can also connect directly without running the daemon.
 
 ## Messages
 
@@ -108,11 +115,11 @@ a decision.
 {"jsonrpc":"2.0","method":"runtime.event","params":{"type":"ability_requested","time":1797321600000,"tid":"K","kernel_tid":"K","target":"user","request_id":"R","abilities":["fs.read.global"]}}
 ```
 
-Inspect the reason and exact abilities with `permission.list`. For this example
+Inspect the reason and exact abilities with `permission.request.list`. For this example
 the project summary only needs local files, so the client denies the request.
 
 ```json
-{"jsonrpc":"2.0","id":"decision","method":"permission.decide","params":{"request_id":"R","approve":false}}
+{"jsonrpc":"2.0","id":"decision","method":"permission.request.decide","params":{"request_id":"R","approve":false}}
 ```
 
 A successful decision returns a separate acknowledgment. The original wait remains pending.
@@ -136,9 +143,11 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | Method | Parameters | Result or effect |
 |---|---|---|
 | `server.heartbeat` | — | Operational health snapshot: `status` (`"ok"`), `time`, `uptime_ms`, `active_tasks` and `pending_permissions` |
-| `worker.list` | — | Effective worker presets with `id`, `name`, `description`, `model`, `skills` and `supported_abilities` |
-| `worker.pool` | — | Shared pool snapshot with `maximum`, `allocated` and `busy` counts |
-| `worker.resize` | `maximum` (positive integer) | Set the runtime worker maximum and return the updated pool snapshot |
+| `server.drain` | `[timeout_ms]` | Reject new starts, wait up to `timeout_ms` for active kernels, cancel leftovers and exit cleanly (`{ drained, cancelled_kernels }`) |
+| `rpc.hello` | `RpcCapabilities` | Optional `mixia-rpc` capability negotiation (`protocol`, `bidirectional`, `cancel`, `drain`, limits) |
+| `worker.preset.list` | — | Effective worker presets with `id`, `name`, `description`, `model`, `skills` and `supported_abilities` |
+| `worker.pool.status` | — | Shared pool snapshot with `maximum`, `allocated` and `busy` counts |
+| `worker.pool.resize` | `maximum` (positive integer) | Set the runtime worker pool maximum and return the updated pool snapshot |
 | `kernel.start` | `prompt`, [`workspace_id`], [`abilities`] | New `tid` and `workspace_id` |
 | `task.list` | [`kernel_tid`] | Tasks known to this process, optionally filtered by kernel |
 | `task.report` | `kernel_tid` | Current or checkpointed task tree, deliverables and totals |
@@ -146,15 +155,15 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `task.cancel` | `tid` | Cancel a task and its descendants, waiting for operations to stop |
 | `context.compact` | `tid`, [`target_tokens`] | Compact a task known to this process and return counts only |
 | `history.delete` | `kernel_tid` | Permanently remove an inactive session, its checkpoint and all its task histories |
-| `permission.list` | — | Pending requests addressed to the user, including reasons |
-| `permission.decide` | `request_id`, `approve` | Approve or deny with a JSON boolean |
+| `permission.request.list` | — | Pending permission requests addressed to the user, including reasons |
+| `permission.request.decide` | `request_id`, `approve` | Approve or deny a pending permission request with a JSON boolean |
 | `permission.grant`, `permission.revoke` | `tid`, `abilities` | Change task authority |
 | `lock.list` | [`workspace_id`] | Active write locks across all workspaces or in one workspace |
 | `session.list` | — | Checkpoint IDs, workspaces, creation times and statuses |
 | `session.resume` | `tid`, `prompt`, [`abilities`] | Start a new kernel in the saved workspace using the prior kernel's context |
 | `workspace.list` | — | Regular workspace IDs |
 | `workspace.create` | `workspace_id` | Create an isolated workspace |
-| `workspace.knowledge` | [`workspace_id`] | Shared `WORKSPACE.md` content and revision |
+| `workspace.knowledge.read` | [`workspace_id`] | Shared `WORKSPACE.md` content and revision |
 | `workspace.fork` | `destination`, [`workspace_id`] | Snapshot the workspace under a new ID |
 | `workspace.merge` | `source`, [`workspace_id`], [`review`] | Merge a related source into the workspace and return changes and conflicts |
 | `global.import` | `source`, `destination`, [`workspace_id`] | Copy a workspace path into global storage |

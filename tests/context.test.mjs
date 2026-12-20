@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRuntime } from 'mixia-core'
 import { z } from 'zod'
-import { createApi } from '../packages/mixia-cli/dist/api/index.js'
+import { createApi } from '../packages/apps/mixia-cli/dist/api/index.js'
 import { temporaryDirectory } from './fixture.mjs'
 
 /** Build a single tool-call response for scripted runtime tests. */
@@ -86,7 +86,7 @@ test('worker and ability recall stay scoped and honor revoked grants', async (t)
                 return parent(task, messages, results)
             }
             if (task.rounds === 1) {
-                return call('probe.read')
+                return call('call', { name: 'probe.read' })
             }
             if (task.rounds === 2) {
                 assert.equal(results[0].result, 'protected value')

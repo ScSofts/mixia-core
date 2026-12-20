@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { createRuntime } from 'mixia-core'
 import { filesystem } from 'mixia-fs'
 import { z } from 'zod'
-import { createApi } from '../packages/mixia-cli/dist/api/index.js'
+import { createApi } from '../packages/apps/mixia-cli/dist/api/index.js'
 import { temporaryDirectory } from './fixture.mjs'
 
 /** Build a single tool-call response for scripted runtime tests. */
@@ -25,7 +25,7 @@ test('file-backed views access full files beyond the initial page with positiona
     /** Drive fs.read, full-file view-match, view-search, view-read, offset paging and non-fs limiting. */
     function step(task, results) {
         if (task.rounds === 1) {
-            return call('fs.read', { workspace: 'current', path: 'big.ts' })
+            return call('call', { name: 'fs.read', args: { workspace: 'current', path: 'big.ts' } })
         }
         if (task.rounds === 2) {
             const first = results[0].result
@@ -72,7 +72,10 @@ test('file-backed views access full files beyond the initial page with positiona
             assert.equal(positional.start_line, null)
             assert.equal(positional.content, lines[339] + '\n')
             assert.equal(positional.truncated, true)
-            return call('fs.read', { workspace: 'current', path: 'big.ts', offset: next })
+            return call('call', {
+                name: 'fs.read',
+                args: { workspace: 'current', path: 'big.ts', offset: next },
+            })
         }
         if (task.rounds === 7) {
             assert.equal(results[0].result.offset, next)
@@ -81,7 +84,7 @@ test('file-backed views access full files beyond the initial page with positiona
         }
         if (task.rounds === 8) {
             assert.equal(results[0].code, 'INVALID')
-            return call('bulk.dump')
+            return call('call', { name: 'bulk.dump' })
         }
         if (task.rounds === 9) {
             assert.equal(results[0].result.truncated, true)
@@ -164,12 +167,12 @@ test('persisted views reload after RAM cache eviction, honor revocation, isolate
             return runWorker(task, results)
         }
         if (task.rounds === 1) {
-            return call('probe.read', { tag: 'FIRST' })
+            return call('call', { name: 'probe.read', args: { tag: 'FIRST' } })
         }
         if (task.rounds === 2) {
             assert.equal(results[0].result.truncated, true)
             firstCallId = results[0].result.call_id
-            return call('probe.read', { tag: 'SECOND' })
+            return call('call', { name: 'probe.read', args: { tag: 'SECOND' } })
         }
         if (task.rounds === 3) {
             return call('view-search', { call_id: firstCallId, query: 'END-FIRST' })
