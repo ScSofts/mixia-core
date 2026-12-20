@@ -1,6 +1,7 @@
 import { fork } from 'node:child_process'
-import type { AgentRole } from '../contracts.js'
+import type { AgentRole, LogSink } from '../contracts.js'
 import { check, runtimeError } from '../common.js'
+import { attachChildStderrLog, forwardChildLog } from './log-pipe.js'
 import {
     childMessageSchema,
     decode,
@@ -63,21 +64,29 @@ async function waitBrief(promise: Promise<void>, timeoutMs: number) {
     }
 }
 
+/** Optional logging metadata attached to forwarded IPC and stderr logs for one child. */
+export interface ChildLogOptions {
+    slot?: number
+    onLog?: LogSink
+}
+
 /**
  * Spawn one isolated kernel or worker Node.js child process, perform its init handshake
- * and mediate bounded private IPC frames and forced termination.
+ * and mediate bounded private IPC frames, stderr log capture and forced termination.
  */
 export function spawnAgentProcess(
     module: URL,
     init: InitMessage,
     deadlineMs: number,
     initialHandlers: ChildHandlers,
+    logOptions: ChildLogOptions = {},
 ) {
     const child = fork(module, [], {
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
         execArgv: [],
         env: transportEnvironment(),
     })
+    attachChildStderrLog(child.stderr, init.role, child.pid, logOptions.slot, logOptions.onLog)
     let handlers = initialHandlers
     let stopped = false
     let initialized = false
@@ -159,6 +168,10 @@ export function spawnAgentProcess(
             message = childMessageSchema.parse(decode(raw))
         } catch {
             void terminate(runtimeError('AGENT_PROTOCOL', 'Invalid agent reply'), true)
+            return
+        }
+        if (message.type === 'log') {
+            forwardChildLog(message, init.role, child.pid, logOptions.slot, logOptions.onLog)
             return
         }
         if (!initialized) {

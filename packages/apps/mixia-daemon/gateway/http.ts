@@ -4,6 +4,7 @@ import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { createDispatcher, type RpcWireMessage } from 'mixia-rpc'
 import type { NetworkConfig } from '../config/schema.js'
+import type { DaemonLogger } from '../logging/store.js'
 import { createTicketStore, verifyAuthorizationHeader } from '../security/auth.js'
 import type { Supervisor } from '../supervisor/supervisor.js'
 import type { RecoveryStore } from '../supervisor/recovery.js'
@@ -19,6 +20,7 @@ export interface GatewayOptions {
     supervisor: Supervisor
     registry: VersionRegistry
     recovery: RecoveryStore
+    logger?: DaemonLogger
 }
 
 /** Running HTTP/HTTPS and WebSocket gateway exposing daemon and proxied core RPC methods. */
@@ -91,6 +93,7 @@ export async function createGateway(options: GatewayOptions): Promise<DaemonGate
         supervisor: options.supervisor,
         registry: options.registry,
         recovery: options.recovery,
+        logger: options.logger,
         /** Report active WebSocket client count for daemon.status. */
         clientCount: () => hub.count(),
     })
@@ -170,6 +173,10 @@ export async function createGateway(options: GatewayOptions): Promise<DaemonGate
             return
         }
         if (!verifyAuthorizationHeader(req.headers.authorization, options.token)) {
+            options.logger?.daemon('warn', 'gateway.http', 'Rejected unauthorized HTTP request', {
+                code: 'DENIED',
+                data: { method, path: url.pathname },
+            })
             writeJson(res, 401, { error: 'Unauthorized' })
             return
         }
@@ -204,6 +211,7 @@ export async function createGateway(options: GatewayOptions): Promise<DaemonGate
         maxClients: options.network.max_ws_clients,
         maxPayloadBytes: options.network.max_body_bytes,
         pingIntervalMs: options.network.ws_ping_interval_ms,
+        logger: options.logger,
     })
 
     let bound: { host: string; port: number; protocol: 'http' | 'https'; url: string } | null = null

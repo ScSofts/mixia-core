@@ -99,6 +99,7 @@ export async function createRuntime(input: Options) {
                           init: initTemplate,
                           buildAuthority: authority,
                           buildAssign: assignMessage,
+                          onLog: options.onLog,
                       },
                   }
                 : {}),

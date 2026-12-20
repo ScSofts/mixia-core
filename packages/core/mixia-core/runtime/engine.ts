@@ -5,6 +5,7 @@ import type {
     AgentFactory,
     Delivery,
     Limits,
+    LogSink,
     MessageList,
     ProcessAgentsConfig,
     ProcessInventory,
@@ -28,6 +29,7 @@ export interface ProcessHooks {
     init: () => InitTemplate
     buildAuthority: (s: State) => AuthoritySnapshot
     buildAssign: (s: State, assignment: string, mailbox: Delivery[]) => AssignMessage
+    onLog?: LogSink
 }
 
 /**
@@ -128,6 +130,7 @@ export function createEngine(
             config: hooks.process.config,
             limits,
             init: hooks.process.init,
+            onLog: hooks.process.onLog,
             bridge: {
                 reg,
                 limits,

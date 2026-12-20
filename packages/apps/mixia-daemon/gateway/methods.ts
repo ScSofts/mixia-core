@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { RPC_CANCEL_METHOD, RPC_HELLO_METHOD, rpcError, type DispatchContext } from 'mixia-rpc'
+import { logQuerySchema } from '../logging/read.js'
+import type { DaemonLogger } from '../logging/store.js'
 import type { Supervisor } from '../supervisor/supervisor.js'
 import type { RecoveryStore } from '../supervisor/recovery.js'
 import { versionIdSchema, type VersionRegistry } from '../versions/registry.js'
@@ -28,6 +30,7 @@ export interface DaemonMethodDependencies {
     supervisor: Supervisor
     registry: VersionRegistry
     recovery: RecoveryStore
+    logger?: DaemonLogger
     clientCount: () => number
 }
 
@@ -93,6 +96,14 @@ export function createDaemonRouter(deps: DaemonMethodDependencies) {
             const { id } = parseParams(removeParam, params)
             await deps.registry.remove(id, deps.supervisor.runningVersionId())
             return null
+        },
+        /** Read filtered recent operational logs stored under $DATA_DIR/logs by category. */
+        'daemon.log.read': (params) => {
+            const query = parseParams(logQuerySchema, params)
+            if (!deps.logger) {
+                return { entries: [], truncated: false }
+            }
+            return deps.logger.read(query)
         },
         /** Drain current core, switch to another registered version and rollback on startup failure. */
         'daemon.version.switch': (params) => {

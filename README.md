@@ -87,6 +87,7 @@ Edit `$DATA_DIR/daemon/daemon.toml` to change the host, port or workspace.
 | `yarn daemon status` | JSON with the current state, listener URL and process IDs |
 | `yarn daemon restart` | Reloaded configuration and new daemon and core PIDs |
 | `yarn daemon stop` | Graceful shutdown with `"running":false` and `"state":"stopped"` |
+| `yarn daemon logs` | Recent redacted JSONL logs from `$DATA_DIR/logs/{daemon,kernels,workers}/` (supports `--category`, `--level`, `--limit`) |
 
 These commands use `--path`, then `MIXIA_HOME`, then the last home launched from this directory.
 
@@ -150,7 +151,7 @@ yarn build
 | `yarn lint` | Run ESLint across all `.ts`, `.js` and `.mjs` files with zero warnings allowed |
 | `yarn format:check` | Verify Prettier formatting without modifying files |
 | `yarn test` | Build all workspaces and run the full `node --test` suite |
-| `yarn daemon <cmd>` | Build and run the daemon CLI (`init`, `run`, `status`, `restart`, `stop`) |
+| `yarn daemon <cmd>` | Build and run the daemon CLI (`init`, `run`, `status`, `restart`, `stop`, `logs`) |
 | `yarn start` | Build and launch the standalone stdio JSON-RPC server (`mixia-cli`) |
 
 To run a single test file after compiling changes:

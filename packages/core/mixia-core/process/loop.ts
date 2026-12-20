@@ -164,11 +164,21 @@ async function runInferenceTurn(
 ) {
     const active = state.current()
     const input = state.buildInference()
+    const startedAt = Date.now()
     const raw = await model({ ...input, signal })
     signal.throwIfAborted()
     const response = validate(responseSchema, raw, 'model response', 'PROVIDER')
     const { message, calls } = modelMessage(active.task.tid, active.model, response)
     active.conversation.append(message)
+    channel.log('debug', active.role, 'Completed inference turn', {
+        data: {
+            round: active.task.rounds,
+            model: active.model,
+            duration_ms: Date.now() - startedAt,
+            call_count: calls.length,
+            tokens: response.usage?.tokens ?? 0,
+        },
+    })
     const ack = await channel.turnEnd(active.assignment, turn, response.usage, state.takeDelta())
     if (ack.error) {
         throw runtimeError(ack.error.code, ack.error.message)

@@ -3,6 +3,7 @@ import type { Server as HttpsServer } from 'node:https'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, type WebSocket, type RawData } from 'ws'
 import { createDispatcher, rpcError, type DispatchHandler, type RpcWireMessage } from 'mixia-rpc'
+import type { DaemonLogger } from '../logging/store.js'
 import { verifyAuthorizationHeader, type TicketStore } from '../security/auth.js'
 import { defaultEventFilter, EVENT_CHANNELS, subscriptionFilterSchema, type EventHub } from './events.js'
 
@@ -16,6 +17,7 @@ export interface WebSocketGatewayOptions {
     maxClients: number
     maxPayloadBytes: number
     pingIntervalMs: number
+    logger?: DaemonLogger
 }
 
 /** Write a minimal HTTP error response on a rejected WebSocket upgrade socket and destroy it. */
@@ -93,6 +95,10 @@ export function attachWebSocketGateway(options: WebSocketGatewayOptions) {
             },
             /** Disconnect this subscriber when its outbound buffer exceeds the configured cap. */
             evict: () => {
+                options.logger?.daemon('warn', 'gateway.ws', 'Evicted slow WebSocket client', {
+                    code: 'LIMIT',
+                    data: { client_id: clientId },
+                })
                 if (socket.readyState === socket.OPEN) {
                     socket.close(1013, 'Slow client buffer exceeded')
                 }
@@ -161,6 +167,9 @@ export function attachWebSocketGateway(options: WebSocketGatewayOptions) {
             return
         }
         if (!authenticateUpgrade(request, url, options.token, options.tickets)) {
+            options.logger?.daemon('warn', 'gateway.ws', 'Rejected unauthorized WebSocket upgrade', {
+                code: 'DENIED',
+            })
             rejectUpgrade(socket, 401, 'Unauthorized')
             return
         }

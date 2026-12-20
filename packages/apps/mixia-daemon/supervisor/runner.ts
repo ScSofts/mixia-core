@@ -1,5 +1,6 @@
 import type { SupervisorConfig } from '../config/schema.js'
 import { defaultCoreEntry } from '../init/home.js'
+import type { DaemonLogger } from '../logging/store.js'
 import { buildCoreEnvironment } from '../security/environment.js'
 import type { CoreVersionTarget } from '../versions/registry.js'
 import { launchDirectCore } from './direct.js'
@@ -40,6 +41,7 @@ export interface LaunchParams {
     baseEnv?: NodeJS.ProcessEnv
     kernelEntry?: URL
     workerEntry?: URL
+    logger?: DaemonLogger
     reconcilers: readonly Reconciler[]
     recovery: RecoveryStore
     setState: (state: SupervisorState) => void
@@ -64,6 +66,7 @@ function openTarget(params: LaunchParams): Promise<ManagedCoreProcess> {
             workspace: params.config.workspace,
             kernelEntry: params.kernelEntry,
             workerEntry: params.workerEntry,
+            onLog: params.logger?.write,
             onNotification: params.onNotification,
         })
     }
@@ -73,6 +76,8 @@ function openTarget(params: LaunchParams): Promise<ManagedCoreProcess> {
         workspace: params.config.workspace,
         env: buildCoreEnvironment(params.baseEnv),
         stderrLimit: params.config.stderr_buffer_lines,
+        /** Forward external core stderr lines into the daemon log category. */
+        onStderrLine: (line, pid) => params.logger?.daemon('warn', 'core.stderr', line, { pid }),
         onNotification: params.onNotification,
         /** Forward child exit notifications paired with the exiting process handle. */
         onExit: (info) => params.onExit(proc, info),

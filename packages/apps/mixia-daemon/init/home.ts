@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { checkRpc, rpcError } from 'mixia-rpc'
 import { initialConfiguration } from 'mixia-config'
 import { defaultDaemonToml, type DaemonSettingsOverrides } from '../config/schema.js'
+import { ensureLogDirectories } from '../logging/store.js'
 import { generateToken } from '../security/auth.js'
 import { initialRegistry } from '../versions/registry.js'
 
@@ -118,6 +119,7 @@ export async function initializeHome(
     const root = await initializeData(directory)
     const daemonDir = join(root, 'daemon')
     await ensureDirectory(daemonDir)
+    await ensureLogDirectories(join(root, 'logs'))
 
     const daemonConfig = join(daemonDir, 'daemon.toml')
     const tokenFile = join(daemonDir, 'auth.token')

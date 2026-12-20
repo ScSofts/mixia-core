@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { check } from '../common.js'
+import { LOG_LEVELS } from '../contracts/log.js'
 import { compactOptionsSchema, compactResultSchema, contextSchema } from '../schema/context.js'
 import { deliverySchema, messageListSchema, messageSchema } from '../schema/message/index.js'
 import { presetSchema, skillSchema } from '../schema/settings.js'
@@ -239,6 +240,17 @@ export const childMessageSchema = z.discriminatedUnion('type', [
         code: z.enum(['PROVIDER', 'AGENT_FAILED', 'LIMIT', 'AGENT_PROTOCOL']),
         message: z.string().optional(),
         delta: conversationDeltaSchema.optional(),
+    }),
+    z.strictObject({
+        type: z.literal('log'),
+        level: z.enum(LOG_LEVELS),
+        source: nonempty,
+        message: z.string(),
+        assignment: z.uuid().optional(),
+        tid: z.uuid().optional(),
+        kernel_tid: z.uuid().optional(),
+        code: nonempty.optional(),
+        data: argsSchema.optional(),
     }),
 ])
 

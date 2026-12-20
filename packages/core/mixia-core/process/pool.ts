@@ -2,6 +2,7 @@ import { check } from '../common.js'
 import type {
     AgentRole,
     Limits,
+    LogSink,
     ProcessAgentsConfig,
     ProcessInventory,
     WorkerPoolStatus,
@@ -11,8 +12,9 @@ import type { BatchContextSyscall } from '../syscall/names.js'
 import type { State } from '../task/state.js'
 import { runProcessSession, type BridgeContext, type ProcessSession } from './bridge.js'
 import { spawnAgentProcess, type ManagedAgentProcess } from './child.js'
+import { logProcessSpawn } from './log-pipe.js'
 import type { InitMessage } from './protocol.js'
-import { awaitReady, createWorkerQueue } from './queue.js'
+import { awaitReady, createWorkerQueue, projectInventory } from './queue.js'
 
 interface KernelRecord {
     state: State
@@ -36,6 +38,7 @@ export interface ProcessPoolDependencies {
     limits: Limits
     init: () => InitTemplate
     bridge: Omit<BridgeContext, 'shouldYield' | 'hasWaitingWorker'>
+    onLog?: LogSink
 }
 
 /**
@@ -69,23 +72,7 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
 
     /** Report live managed kernel processes, worker slots and pool capacity for daemon inspection. */
     function processes(): ProcessInventory {
-        return {
-            kernels: [...kernels.values()].map(({ state, proc }) => ({
-                tid: state.task.tid,
-                workspace_id: state.task.workspace_id,
-                pid: proc.pid,
-                status: state.task.status,
-            })),
-            workers: liveSlots()
-                .sort((a, b) => a.slot - b.slot)
-                .map(({ slot, proc, busy }) => ({
-                    slot,
-                    pid: proc.pid,
-                    busy: Boolean(busy),
-                    tid: busy?.state.task.tid ?? null,
-                })),
-            pool: status(),
-        }
+        return projectInventory(kernels.values(), liveSlots(), status())
     }
 
     /** Choose the lowest unused numeric worker slot index. */
@@ -150,14 +137,23 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
             return undefined
         }
         const index = nextSlotIndex()
-        const proc = spawnAgentProcess(deps.config.worker, initMessage('worker'), deps.config.deadlineMs, {
-            /** Ignore late messages until the slot binds its first assignment. */
-            onMessage: () => undefined,
-            /** Remove a worker that exits before becoming ready. */
-            onFailure: () => void retireSlot(created, true),
-        })
+        const proc = spawnAgentProcess(
+            deps.config.worker,
+            initMessage('worker'),
+            deps.config.deadlineMs,
+            {
+                /** Ignore late messages until the slot binds its first assignment. */
+                onMessage: () => undefined,
+                /** Remove a worker that exits before becoming ready. */
+                onFailure: () => void retireSlot(created, true),
+            },
+            { slot: index, onLog: deps.onLog },
+        )
         const created: WorkerSlot = { slot: index, proc, busy: { state } }
         workers.set(index, created)
+        logProcessSpawn(deps.onLog, 'worker', proc.pid, state.task.tid, state.task.kernel_tid, {
+            slot: index,
+        })
         return created
     }
 
@@ -232,13 +228,22 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
 
     /** Run one root kernel task inside its own dedicated kernel child process. */
     async function runKernel(s: State) {
-        const proc = spawnAgentProcess(deps.config.kernel, initMessage('kernel'), deps.config.deadlineMs, {
-            /** Reject unsolicited frames before the kernel session attaches. */
-            onMessage: () => void proc.kill(),
-            /** Startup failures propagate through awaitReady. */
-            onFailure: () => undefined,
-        })
+        const proc = spawnAgentProcess(
+            deps.config.kernel,
+            initMessage('kernel'),
+            deps.config.deadlineMs,
+            {
+                /** Reject unsolicited frames before the kernel session attaches. */
+                onMessage: () => void proc.kill(),
+                /** Startup failures propagate through awaitReady. */
+                onFailure: () => undefined,
+            },
+            { onLog: deps.onLog },
+        )
         kernels.set(s.task.tid, { state: s, proc })
+        logProcessSpawn(deps.onLog, 'kernel', proc.pid, s.task.tid, s.task.kernel_tid, {
+            workspace_id: s.task.workspace_id,
+        })
         try {
             await awaitReady(proc, s.controller.signal)
             const session = runProcessSession(proc, s, bridgeContext)

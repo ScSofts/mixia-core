@@ -1,5 +1,6 @@
 import type { RpcCallOptions } from 'mixia-rpc'
 import type { SupervisorConfig } from '../config/schema.js'
+import type { DaemonLogger } from '../logging/store.js'
 import type { VersionRegistry } from '../versions/registry.js'
 import type { SupervisorObservers, SupervisorStatus, VersionSwitchResult } from './events.js'
 import type { Reconciler } from './reconcile.js'
@@ -15,6 +16,7 @@ export interface SupervisorOptions {
     baseEnv?: NodeJS.ProcessEnv
     kernelEntry?: URL
     workerEntry?: URL
+    logger?: DaemonLogger
     observers?: SupervisorObservers
 }
 

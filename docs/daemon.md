@@ -7,6 +7,7 @@
 - **Graceful drain & safe recovery**: Drains active kernels and shuts down all kernel and idle worker child processes on restart, shutdown, or version switch. Runs pre-spawn and post-start reconcilers (stale `.cli.pid` cleanup and interrupted-session discovery) and **never replays interrupted side effects automatically**—clients inspect `daemon.recovery.list` and explicitly call `session.resume`.
 - **Core version registry & atomic switching**: Tracks the active target (`local` direct runtime by default, plus optional registered external targets) in `versions.json` with automatic rollback on startup failure.
 - **Model settings** live in [`$DATA_DIR/config.toml`](configuration.md#model-provider). The daemon reads configuration on startup or `daemon.restart` and forwards provider settings privately via IPC to kernel and worker processes.
+- **Centralized size-bounded logging (`$DATA_DIR/logs/`)**: All daemon, kernel and worker logs are written exclusively by the daemon into category directories (`logs/daemon/`, `logs/kernels/`, `logs/workers/`) as redacted JSON Lines. Kernel and worker processes forward structured IPC logs and `stderr` to the daemon. Configured under `[logging]` in `daemon.toml` (default `level = "info"`, `max_file_bytes = 10485760` / 10 MiB, `max_files = 3` retaining `.log`, `.log.1`, `.log.2` and deleting the oldest file when rotating).
 - **Authenticated multi-client HTTP + WebSocket JSON-RPC 2.0 gateway**: Supports concurrent clients with isolated request ID spaces, bearer authentication, single-use WebSocket tickets, live `runtime.event` and `daemon.event` push fan-out, subscription filtering, and slow-client eviction.
 
 ## Quick Start
@@ -44,6 +45,7 @@ Check that both records show the same daemon PID and `"state":"ready"`.
 | `yarn daemon status` | `npm run --silent daemon -- status` | Report the daemon PID, actual listener URL, core PID and health as JSON. A stopped home reports `running: false`. |
 | `yarn daemon restart` | `npm run daemon -- restart` | Validate configuration, stop the current daemon if running and launch a new background process. |
 | `yarn daemon stop` | `npm run daemon -- stop` | Drain the core, close the listener and wait for the daemon lease to be released. Safe to repeat. |
+| `yarn daemon logs` | `npm run --silent daemon -- logs` | Read filtered recent logs from `$DATA_DIR/logs/` (`--category`, `--level`, `--limit`). Works even when stopped. |
 
 Every command accepts `--path` (or `-p`). An explicit path takes precedence over `MIXIA_HOME`.
 Without either, `init` and `run` use `$PWD/.mixia`. The management commands use the most recent
@@ -142,6 +144,10 @@ $DATA_DIR/
 ├── .cli.pid                 # Exclusive lease held by supervised mixia-cli
 ├── workspaces/              # Isolated project workspaces & checkpoints
 ├── history/                 # Private agent journals
+├── logs/                    # Centralized redacted JSONL logs owned by daemon (0o700)
+│   ├── daemon/              # daemon.log, daemon.log.1, daemon.log.2
+│   ├── kernels/             # kernels.log, kernels.log.1, kernels.log.2
+│   └── workers/             # workers.log, workers.log.1, workers.log.2
 └── daemon/                  # Owned exclusively by mixia-daemon (0o700)
     ├── daemon.toml          # Network, auth, heartbeat, drain & backoff settings
     ├── auth.token           # 256-bit hex bearer token (0o600)
@@ -184,6 +190,7 @@ All 27 `mixia-core` API methods in [api.md](api.md) are proxied transparently wh
 | `daemon.drain` | `[drain_timeout_ms]` | Gracefully drain and stop core without automatic restart |
 | `daemon.recovery.list` | — | Interrupted sessions discovered after crashes awaiting explicit `session.resume` |
 | `daemon.recovery.dismiss` | `tid` | Keep the interruption off future recovery lists while preserving its checkpoint |
+| `daemon.log.read` | `[category]`, `[level]`, `[tid]`, `[kernel_tid]`, `[source]`, `[since]`, `[limit]` | Read recent redacted JSONL log entries across `daemon`, `kernels` and `workers` |
 | `daemon.version.list` | — | Active version ID, running version ID, and registered targets |
 | `daemon.version.register` | `id`, `entry`, `[command]`, `[args]`, `[label]` | Validate and register a core launch target |
 | `daemon.version.remove` | `id` | Remove an inactive, non-running target (`BUSY` if active/running) |

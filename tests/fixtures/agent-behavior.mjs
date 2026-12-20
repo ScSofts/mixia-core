@@ -136,6 +136,18 @@ function faultResponse(prompt) {
     return undefined
 }
 
+/** Emit a stderr diagnostic containing a secret token to test child stderr forwarding and redaction. */
+function decideLogCheck(results) {
+    if (!results.length) {
+        process.stderr.write('child-stderr-marker Bearer leaked-secret-token\n')
+        return { calls: [{ name: 'spawn', args: { preset: 'common', prompt: 'worker-stderr-check' } }] }
+    }
+    if (results.length === 1) {
+        return { calls: [{ name: 'wait', args: { tids: [results[0].tid], mode: 'all' } }] }
+    }
+    return submitTrace(results[1][0])
+}
+
 /** Simulate autonomous kernel and worker decisions using only the child's own conversation state. */
 export async function decide({ messages }) {
     const prompt = messages.find((message) => message.role === 'user').content[0].text
@@ -143,6 +155,13 @@ export async function decide({ messages }) {
     const fault = faultResponse(prompt)
     if (fault) {
         return fault
+    }
+    if (prompt === 'log-check') {
+        return decideLogCheck(results)
+    }
+    if (prompt === 'worker-stderr-check') {
+        process.stderr.write('worker-stderr-marker sk-secretkey1234567890\n')
+        return submitTrace()
     }
     if (prompt === 'reuse-check') {
         return decideReuseCheck(results)

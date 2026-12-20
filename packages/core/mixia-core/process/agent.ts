@@ -38,6 +38,7 @@ export function serveRole(role: AgentRole, createModel: ModelFactory, reusable: 
         check(!model && message.role === role, 'Invalid agent initialization', 'AGENT_PROTOCOL')
         model = createModel(message.settings, role)
         state = createAgentState(message)
+        channel.log('info', role, `${role} process initialized`)
         channel.send({ type: 'ready', role })
     }
 
@@ -45,12 +46,35 @@ export function serveRole(role: AgentRole, createModel: ModelFactory, reusable: 
     async function runAssignment(assign: AssignMessage) {
         check(model && state && assign.role === role, 'Invalid assignment', 'AGENT_PROTOCOL')
         check(reusable || !used, 'Kernel process cannot be reassigned', 'AGENT_PROTOCOL')
+        const reused = reusable && used
         used = true
         busy = true
         state.replace(assign)
+        channel.log(
+            'info',
+            role,
+            reused ? 'Replaced idle worker context and permissions' : `Assigned ${role} task`,
+            {
+                assignment: assign.assignment,
+                tid: assign.task.tid,
+                kernel_tid: assign.task.kernel_tid,
+                data: {
+                    preset: assign.task.preset,
+                    model: assign.model,
+                    workspace_id: assign.task.workspace_id,
+                    ability_count: assign.authority.abilities.length,
+                    reused,
+                },
+            },
+        )
         try {
             const outcome = await runAgentLoop(state, model, channel, controller.signal)
             const delta = state.takeDelta()
+            channel.log('debug', role, `Assignment ended (${outcome.outcome})`, {
+                assignment: assign.assignment,
+                tid: assign.task.tid,
+                kernel_tid: assign.task.kernel_tid,
+            })
             state.clear()
             busy = false
             if (outcome.outcome === 'parked') {
@@ -65,6 +89,15 @@ export function serveRole(role: AgentRole, createModel: ModelFactory, reusable: 
             channel.send({ type: 'idle', assignment: assign.assignment, delta })
         } catch (error) {
             const delta = state.get() ? state.takeDelta() : undefined
+            const code = classifyLoopError(error)
+            if (!controller.signal.aborted) {
+                channel.log('error', role, errorText(error), {
+                    assignment: assign.assignment,
+                    tid: assign.task.tid,
+                    kernel_tid: assign.task.kernel_tid,
+                    code,
+                })
+            }
             state.clear()
             busy = false
             if (controller.signal.aborted) {
@@ -73,7 +106,7 @@ export function serveRole(role: AgentRole, createModel: ModelFactory, reusable: 
             channel.send({
                 type: 'failed',
                 assignment: assign.assignment,
-                code: classifyLoopError(error),
+                code,
                 message: errorText(error),
                 ...(delta ? { delta } : {}),
             })
@@ -113,6 +146,14 @@ export function serveRole(role: AgentRole, createModel: ModelFactory, reusable: 
         }
     }
 
+    /** Report fatal unhandled child exceptions to the daemon before exiting. */
+    function onFatal(kind: string, error: unknown) {
+        channel.log('error', role, `${kind}: ${errorText(error)}`, { code: 'AGENT_FAILED' })
+        stop(1)
+    }
+
+    process.once('uncaughtException', (error) => onFatal('uncaughtException', error))
+    process.once('unhandledRejection', (error) => onFatal('unhandledRejection', error))
     process.once('disconnect', () => stop(1))
     process.on('message', receive)
 }

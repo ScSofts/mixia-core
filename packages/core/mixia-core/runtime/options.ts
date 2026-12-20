@@ -16,6 +16,7 @@ import type {
     AgentFactory,
     Executor,
     Limits,
+    LogSink,
     Model,
     ProcessAgentsConfig,
     Skill,
@@ -48,6 +49,7 @@ export interface Options {
     historyDirectory?: string
     context?: ContextOptions
     countTokens?: (model: string, text: string) => number
+    onLog?: LogSink
 }
 
 // Hosts may pass the exported defaults. TOML budgets must remain finite.
@@ -84,6 +86,7 @@ const runtimeOptions = z.object({
     historyDirectory: nonempty.optional(),
     context: contextSchema.optional(),
     countTokens: callable<(model: string, text: string) => number>().optional(),
+    onLog: callable<LogSink>().optional(),
     persist: z.boolean().optional(),
 })
 

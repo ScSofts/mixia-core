@@ -13,13 +13,14 @@ export interface CoreExitInfo {
     error?: Error
 }
 
-/** Configures spawning and wrapping one supervised mixia-cli process. */
+/** Configures spawning and wrapping one supervised external core child process. */
 export interface SpawnCoreOptions {
     target: CoreVersionTarget
     dataDir: string
     workspace?: string
     env: NodeJS.ProcessEnv
     stderrLimit: number
+    onStderrLine?: (line: string, pid?: number) => void
     onNotification: (method: string, params: Record<string, unknown>) => void
     onExit: (info: CoreExitInfo) => void
 }
@@ -65,8 +66,12 @@ async function waitOrTimeout(promise: Promise<unknown>, timeoutMs: number): Prom
     }
 }
 
-/** Append incoming stderr chunks into a bounded line ring buffer. */
-function attachStderrRing(stream: Readable, maxLines: number): () => string[] {
+/** Append incoming stderr chunks into a bounded line ring buffer and optional log sink. */
+function attachStderrRing(
+    stream: Readable,
+    maxLines: number,
+    onLine?: (line: string) => void,
+): () => string[] {
     const lines: string[] = []
     let remainder = ''
 
@@ -75,6 +80,7 @@ function attachStderrRing(stream: Readable, maxLines: number): () => string[] {
         if (!line) {
             return
         }
+        onLine?.(line)
         lines.push(line)
         if (lines.length > maxLines) {
             lines.shift()
@@ -139,7 +145,9 @@ export function spawnCoreProcess(options: SpawnCoreOptions): ManagedCoreProcess 
         windowsHide: true,
     })
 
-    const stderrTail = attachStderrRing(child.stderr, options.stderrLimit)
+    const stderrTail = attachStderrRing(child.stderr, options.stderrLimit, (line) =>
+        options.onStderrLine?.(line, child.pid),
+    )
     let exited = false
     /** Placeholder resolver replaced synchronously by the exit promise below. */
     let resolveExit: (info: CoreExitInfo) => void = () => undefined

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { hostDefaults } from 'mixia-config'
-import { workspaceId } from 'mixia-core'
+import { LOG_LEVELS, workspaceId } from 'mixia-core'
 import { rpcError } from 'mixia-rpc'
 import { stringify } from 'smol-toml'
 import { isLoopbackHost } from '../security/auth.js'
@@ -10,6 +10,12 @@ export const DEFAULT_DAEMON_HOST = '127.0.0.1'
 
 /** Default TCP port for the daemon HTTP and WebSocket gateway. */
 export const DEFAULT_DAEMON_PORT = 4789
+
+/** Default maximum size in bytes per rotated log file (10 MiB). */
+export const DEFAULT_LOG_MAX_FILE_BYTES = 10 * 1024 * 1024
+
+/** Default number of log versions retained per category (.log, .log.1, .log.2). */
+export const DEFAULT_LOG_MAX_FILES = 3
 
 const nonempty = z.string().trim().min(1)
 const positiveInt = z.int().positive()
@@ -54,10 +60,18 @@ export const supervisorSchema = z.strictObject({
     stderr_buffer_lines: positiveInt.default(200),
 })
 
+/** Validates the [logging] table in daemon.toml with 10 MiB / 3-version defaults. */
+export const loggingSchema = z.strictObject({
+    level: z.enum(LOG_LEVELS).default('info'),
+    max_file_bytes: positiveInt.min(1024).default(DEFAULT_LOG_MAX_FILE_BYTES),
+    max_files: positiveInt.max(50).default(DEFAULT_LOG_MAX_FILES),
+})
+
 /** Validates the complete daemon.toml file with strict unknown-key rejection. */
 export const daemonTomlSchema = z.strictObject({
     network: networkSchema.default(() => networkSchema.parse({})),
     supervisor: supervisorSchema.default(() => supervisorSchema.parse({})),
+    logging: loggingSchema.default(() => loggingSchema.parse({})),
 })
 
 /** Validated network listener and WebSocket gateway settings. */
@@ -65,6 +79,9 @@ export type NetworkConfig = z.infer<typeof networkSchema>
 
 /** Validated process supervision, heartbeat, drain and restart policy settings. */
 export type SupervisorConfig = z.infer<typeof supervisorSchema>
+
+/** Validated centralized rotating file logging settings. */
+export type LoggingConfig = z.infer<typeof loggingSchema>
 
 /** Validated root daemon.toml configuration structure. */
 export type DaemonTomlConfig = z.infer<typeof daemonTomlSchema>
@@ -87,6 +104,7 @@ export function resolveDaemonSettings(options: DaemonSettingsOverrides, base = d
             allow_remote: options.allowRemote ?? base.network.allow_remote,
         },
         supervisor: { ...base.supervisor, workspace: options.workspace ?? base.supervisor.workspace },
+        logging: base.logging,
     })
     if (!parsed.success) {
         throw rpcError('CONFIG', parsed.error.issues[0]?.message ?? 'Invalid daemon configuration')

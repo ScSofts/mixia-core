@@ -41,13 +41,27 @@ export async function runDaemon(directory: string) {
     const controller = new AbortController()
     /** Route foreground termination signals through the same drain as the stop command. */
     const stop = () => controller.abort()
+    /** Persist fatal unhandled daemon exceptions before aborting so detached failures are diagnosable. */
+    function onFatal(kind: string, error: unknown) {
+        const message = error instanceof Error ? error.message : String(error)
+        daemon.logger.daemon('error', 'daemon', `${kind}: ${message}`, { code: 'INTERNAL' })
+        controller.abort()
+    }
+    /** Record uncaught exceptions before shutting down. */
+    const onUncaught = (error: unknown) => onFatal('uncaughtException', error)
+    /** Record unhandled promise rejections before shutting down. */
+    const onRejection = (error: unknown) => onFatal('unhandledRejection', error)
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
+    process.once('uncaughtException', onUncaught)
+    process.once('unhandledRejection', onRejection)
     try {
         await runWithLease(daemon, controller)
     } finally {
         process.off('SIGINT', stop)
         process.off('SIGTERM', stop)
+        process.off('uncaughtException', onUncaught)
+        process.off('unhandledRejection', onRejection)
         await release()
     }
 }

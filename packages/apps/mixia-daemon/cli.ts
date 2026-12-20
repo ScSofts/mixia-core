@@ -1,8 +1,10 @@
+import { join } from 'node:path'
 import { isRpcFailure } from 'mixia-rpc'
 import { loadDaemonConfig } from './config/load.js'
 import { initializeHome } from './init/home.js'
+import { readLogEntries } from './logging/read.js'
 import { status, stopDaemon, stoppedStatus } from './management/control.js'
-import { parseDaemonOptions, usage, type DaemonCommand } from './startup/arguments.js'
+import { parseDaemonOptions, usage, type DaemonCommand, type LogCommandFilters } from './startup/arguments.js'
 import { launchBackground } from './startup/background.js'
 import { resolveHome } from './startup/directory.js'
 import { runDaemon } from './startup/serve.js'
@@ -20,7 +22,10 @@ async function restart(home: string) {
 }
 
 /** Exhaustively map each supported CLI subcommand to its execution handler. */
-const handlers: Record<DaemonCommand, (home: string, detach: boolean) => Promise<void> | void> = {
+const handlers: Record<
+    DaemonCommand,
+    (home: string, detach: boolean, filters: LogCommandFilters) => Promise<void> | void
+> = {
     /** Scaffold missing home and daemon configuration files without starting a process. */
     init: async (home) => {
         await initializeHome(home)
@@ -37,6 +42,8 @@ const handlers: Record<DaemonCommand, (home: string, detach: boolean) => Promise
         await stopDaemon(home)
         report(stoppedStatus(home))
     },
+    /** Read filtered recent logs directly from $DATA_DIR/logs (works even when daemon is stopped). */
+    logs: async (home, _, filters) => report(await readLogEntries(join(home, 'logs'), filters)),
 }
 
 /** Select the target home and run one foreground or management command. */
@@ -47,7 +54,8 @@ async function main() {
         return
     }
     const home = await resolveHome(options.path, options.command !== 'run' && options.command !== 'init')
-    return handlers[options.command](home, options.detach)
+    const { category, level, limit } = options
+    return handlers[options.command](home, options.detach, { category, level, limit })
 }
 
 /** Explain known failures to the terminal or detached parent without exposing raw credentials. */

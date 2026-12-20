@@ -6,6 +6,7 @@ import {
     daemonTomlSchema,
     resolveDaemonSettings,
     type DaemonSettingsOverrides,
+    type LoggingConfig,
     type NetworkConfig,
     type SupervisorConfig,
 } from './schema.js'
@@ -26,6 +27,7 @@ export interface DaemonPaths {
     tokenFile: string
     versionsFile: string
     stateFile: string
+    logsDir: string
 }
 
 /** Complete validated configuration required to launch mixia-daemon. */
@@ -33,6 +35,7 @@ export interface LoadedDaemonConfig {
     paths: DaemonPaths
     network: NetworkConfig
     supervisor: SupervisorConfig
+    logging: LoggingConfig
     token: string
     coreEntry?: string
 }
@@ -98,6 +101,7 @@ export async function loadDaemonConfig(
         tokenFile: join(daemonDir, 'auth.token'),
         versionsFile: join(daemonDir, 'versions.json'),
         stateFile: join(daemonDir, 'state.json'),
+        logsDir: join(root, 'logs'),
     }
 
     if (!(await isRegularFile(paths.coreConfig)) || !(await isRegularFile(paths.daemonConfig))) {

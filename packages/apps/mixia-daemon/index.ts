@@ -12,6 +12,10 @@ export * from './security/auth.js'
 export * from './security/environment.js'
 /** Expose the persistent mixia-core version registry. */
 export * from './versions/registry.js'
+/** Expose size-bounded rotating category log storage and offline log reading. */
+export * from './logging/read.js'
+/** Expose the daemon rotating log store factory and contracts. */
+export * from './logging/store.js'
 /** Expose restart backoff, recovery store, reconciler contracts, events and supervisor. */
 export * from './supervisor/backoff.js'
 /** Expose supervisor lifecycle events and status contracts. */

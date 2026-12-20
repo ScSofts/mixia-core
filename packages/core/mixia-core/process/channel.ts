@@ -1,4 +1,5 @@
 import { check, runtimeError, uuid } from '../common.js'
+import { redactLogData, redactLogText, type LogLevel } from '../contracts/log.js'
 import {
     decode,
     encode,
@@ -172,8 +173,44 @@ export function createChildChannel(
         return hostMessageSchema.parse(decode(raw))
     }
 
+    /** Emit one redacted structured operational log frame to the parent manager process. */
+    function log(
+        level: LogLevel,
+        source: string,
+        message: string,
+        extra?: {
+            assignment?: string
+            tid?: string
+            kernel_tid?: string
+            code?: string
+            data?: Record<string, unknown>
+        },
+    ) {
+        const active = getState()?.get()
+        try {
+            send({
+                type: 'log',
+                level,
+                source,
+                message: redactLogText(message),
+                ...((extra?.assignment ?? active?.assignment)
+                    ? { assignment: extra?.assignment ?? active?.assignment }
+                    : {}),
+                ...((extra?.tid ?? active?.task.tid) ? { tid: extra?.tid ?? active?.task.tid } : {}),
+                ...((extra?.kernel_tid ?? active?.task.kernel_tid)
+                    ? { kernel_tid: extra?.kernel_tid ?? active?.task.kernel_tid }
+                    : {}),
+                ...(extra?.code ? { code: extra.code } : {}),
+                ...(extra?.data ? { data: redactLogData(extra.data) } : {}),
+            })
+        } catch {
+            // Never let log serialization or a closing IPC pipe break agent execution.
+        }
+    }
+
     return {
         send,
+        log,
         parse,
         handleControl,
         rejectWaiter,

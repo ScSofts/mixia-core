@@ -1,4 +1,5 @@
 import { loadConfiguration } from 'mixia-config'
+import type { LogSink } from 'mixia-core'
 import { acquireHome, createApi, createServer, eventNotification, failure } from 'mixia-cli'
 import { fromRpcError, rpcError, type RpcCallOptions } from 'mixia-rpc'
 import type { CoreVersionTarget } from '../versions/registry.js'
@@ -12,6 +13,7 @@ export interface DirectCoreOptions {
     workspace?: string
     kernelEntry?: URL
     workerEntry?: URL
+    onLog?: LogSink
     onNotification: (method: string, params: Record<string, unknown>) => void
 }
 
@@ -57,6 +59,7 @@ export async function launchDirectCore(options: DirectCoreOptions): Promise<Mana
         runtime = await createServer(config, {
             kernel: options.kernelEntry,
             worker: options.workerEntry,
+            onLog: options.onLog,
         })
         api = await createApi(runtime, options.workspace ?? config.workspace)
     } catch (error) {

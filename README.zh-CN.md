@@ -87,6 +87,7 @@ printf 'Authorization: Bearer %s\n' "$(<"$DATA_DIR/daemon/auth.token")" |
 | `yarn daemon status` | 返回包含运行状态、监听地址和进程 ID 的 JSON |
 | `yarn daemon restart` | 重新加载配置并返回新的守护进程和核心进程 PID |
 | `yarn daemon stop` | 等待任务收尾后停止，返回 `"running":false` 和 `"state":"stopped"` |
+| `yarn daemon logs` | 读取 `$DATA_DIR/logs/{daemon,kernels,workers}/` 下脱敏后的最新日志（支持 `--category`、`--level`、`--limit`） |
 
 这些命令优先使用 `--path`，其次是 `MIXIA_HOME`，最后是当前目录下上次启动时使用的数据目录。
 
@@ -150,7 +151,7 @@ yarn build
 | `yarn lint` | 对所有 `.ts`、`.js` 和 `.mjs` 文件运行 ESLint，不允许存在任何警告 |
 | `yarn format:check` | 检查 Prettier 代码格式，不修改文件 |
 | `yarn test` | 构建全部工作区并运行完整的 `node --test` 测试套件 |
-| `yarn daemon <cmd>` | 构建并运行守护进程 CLI（`init`、`run`、`status`、`restart`、`stop`） |
+| `yarn daemon <cmd>` | 构建并运行守护进程 CLI（`init`、`run`、`status`、`restart`、`stop`、`logs`） |
 | `yarn start` | 构建并启动独立的 stdio JSON-RPC 服务（`mixia-cli`） |
 
 构建后也可以单独运行某个测试文件：

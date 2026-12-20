@@ -1,6 +1,32 @@
 import { runtimeError } from '../common.js'
+import type { ProcessInventory, WorkerPoolStatus } from '../contracts.js'
 import type { State } from '../task/state.js'
 import type { ManagedAgentProcess } from './child.js'
+
+/** Project live kernel and worker process maps into the public operational inventory snapshot. */
+export function projectInventory(
+    kernels: Iterable<{ state: State; proc: ManagedAgentProcess }>,
+    slots: readonly { slot: number; proc: ManagedAgentProcess; busy?: { state: State } }[],
+    pool: WorkerPoolStatus,
+): ProcessInventory {
+    return {
+        kernels: [...kernels].map(({ state, proc }) => ({
+            tid: state.task.tid,
+            workspace_id: state.task.workspace_id,
+            pid: proc.pid,
+            status: state.task.status,
+        })),
+        workers: [...slots]
+            .sort((a, b) => a.slot - b.slot)
+            .map(({ slot, proc, busy }) => ({
+                slot,
+                pid: proc.pid,
+                busy: Boolean(busy),
+                tid: busy?.state.task.tid ?? null,
+            })),
+        pool,
+    }
+}
 
 /** Wait for child startup while honoring immediate task cancellation. */
 export async function awaitReady(proc: ManagedAgentProcess, signal: AbortSignal) {

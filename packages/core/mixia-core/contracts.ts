@@ -6,3 +6,5 @@ export * from './contracts/agent.js'
 export * from './contracts/tools.js'
 /** Expose provider and executor contracts. */
 export * from './contracts/model.js'
+/** Expose structured operational logging contracts and redaction helpers. */
+export * from './contracts/log.js'

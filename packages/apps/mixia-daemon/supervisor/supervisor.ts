@@ -36,9 +36,31 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
     let shuttingDown = false
     let intendedStop: ManagedCoreProcess | undefined
 
+    /** Choose a severity level matching the operational significance of one daemon event. */
+    function eventLevel(type: DaemonEvent['type']) {
+        if (type === 'core_crashed' || type === 'core_degraded' || type === 'recovery_write_failed') {
+            return 'error' as const
+        }
+        if (type === 'core_restarting' || type === 'session_interrupted') {
+            return 'warn' as const
+        }
+        return 'info' as const
+    }
+
     /** Publish one structured daemon.event notification with current timestamp and state. */
     function emit(partial: Omit<DaemonEvent, 'time' | 'state'>) {
-        options.observers?.onDaemonEvent?.({ ...partial, time: Date.now(), state })
+        const full: DaemonEvent = { ...partial, time: Date.now(), state }
+        options.logger?.daemon(eventLevel(partial.type), 'supervisor', partial.reason ?? partial.type, {
+            ...(partial.pid === undefined ? {} : { pid: partial.pid }),
+            data: {
+                event: partial.type,
+                state,
+                ...(partial.version ? { version: partial.version } : {}),
+                ...(partial.previous_version ? { previous_version: partial.previous_version } : {}),
+                ...(partial.attempt === undefined ? {} : { attempt: partial.attempt }),
+            },
+        })
+        options.observers?.onDaemonEvent?.(full)
     }
 
     /** Update the current supervisor lifecycle state. */
@@ -62,11 +84,24 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
         monitor = undefined
     }
 
-    /** Forward runtime.event notifications from mixia-cli and update kernel tracking. */
+    /** Forward runtime.event notifications from core, log operational faults and update recovery. */
     function handleCoreNotification(method: string, params: Record<string, unknown>) {
         if (method !== 'runtime.event') {
             return
         }
+        const type = typeof params.type === 'string' ? params.type : 'runtime_event'
+        const level =
+            type === 'task_failed' || type === 'checkpoint_failed'
+                ? 'error'
+                : type === 'task_cancelled' || type === 'workspace_conflict'
+                  ? 'warn'
+                  : 'debug'
+        options.logger?.daemon(level, 'runtime', type, {
+            ...(typeof params.tid === 'string' ? { tid: params.tid } : {}),
+            ...(typeof params.kernel_tid === 'string' ? { kernel_tid: params.kernel_tid } : {}),
+            ...(typeof params.workspace_id === 'string' ? { workspace_id: params.workspace_id } : {}),
+            ...(typeof params.error_code === 'string' ? { code: params.error_code } : {}),
+        })
         void options.recovery.trackRuntimeEvent(params).catch(() => emit({ type: 'recovery_write_failed' }))
         options.observers?.onRuntimeEvent?.(params)
     }
@@ -113,6 +148,7 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
             baseEnv: options.baseEnv,
             kernelEntry: options.kernelEntry,
             workerEntry: options.workerEntry,
+            logger: options.logger,
             reconcilers,
             recovery: options.recovery,
             setState,
