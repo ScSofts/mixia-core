@@ -45,7 +45,7 @@ export interface RegisterVersionInput {
     label?: string
 }
 
-/** Snapshot returned by daemon.versions.list. */
+/** Snapshot returned by daemon.version.list. */
 export interface VersionRegistrySnapshot {
     active: string
     targets: CoreVersionTarget[]

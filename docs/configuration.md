@@ -211,7 +211,7 @@ task records. The kernel can select the worker by its configured name or folder 
 Use ASCII letters, digits, underscores and hyphens for worker names and IDs.
 Start with a letter or digit. Matching is case-sensitive. The name `kernel` is
 reserved. A name may equal its own folder ID, but cannot match another worker's
-name or ID. Conflicts fail at startup. Use `worker.list` to inspect resolved
+name or ID. Conflicts fail at startup. Use `worker.preset.list` to inspect resolved
 metadata after restarting. Worker instructions and skill contents stay private.
 
 Each skill ID refers to `skills/<id>/SKILL.md`. The global skills array selects

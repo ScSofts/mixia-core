@@ -4,7 +4,7 @@ import type { Duplex } from 'node:stream'
 import { WebSocketServer, type WebSocket, type RawData } from 'ws'
 import { createDispatcher, rpcError, type DispatchHandler, type RpcWireMessage } from 'mixia-rpc'
 import { verifyAuthorizationHeader, type TicketStore } from '../security/auth.js'
-import { defaultEventFilter, subscriptionFilterSchema, type EventHub } from './events.js'
+import { defaultEventFilter, EVENT_CHANNELS, subscriptionFilterSchema, type EventHub } from './events.js'
 
 /** Configures the authenticated multi-client WebSocket JSON-RPC 2.0 gateway. */
 export interface WebSocketGatewayOptions {
@@ -100,14 +100,14 @@ export function attachWebSocketGateway(options: WebSocketGatewayOptions) {
         }
         options.hub.add(subscriber)
 
-        /** Validate and apply a daemon.subscribe filter for this WebSocket connection. */
+        /** Validate and apply a daemon.event.subscribe filter for this WebSocket connection. */
         function applySubscribe(params: Record<string, unknown>) {
             const parsed = subscriptionFilterSchema.safeParse(params)
             if (!parsed.success) {
                 throw rpcError('INVALID', parsed.error.issues[0]?.message ?? 'Invalid subscription filter')
             }
             const nextFilter = {
-                channels: parsed.data.channels ?? ['runtime', 'daemon'],
+                channels: parsed.data.channels ?? [...EVENT_CHANNELS],
                 workspace_id: parsed.data.workspace_id,
                 kernel_tid: parsed.data.kernel_tid,
             }
@@ -115,16 +115,16 @@ export function attachWebSocketGateway(options: WebSocketGatewayOptions) {
             return nextFilter
         }
 
-        /** Handle per-connection daemon.subscribe / daemon.unsubscribe or delegate to shared router. */
+        /** Handle per-connection daemon.event.subscribe / unsubscribe or delegate to shared router. */
         function dispatchClient(
             method: string,
             params: Record<string, unknown>,
             context: { signal: AbortSignal; notification: boolean },
         ) {
-            if (method === 'daemon.subscribe') {
+            if (method === 'daemon.event.subscribe') {
                 return applySubscribe(params)
             }
-            if (method === 'daemon.unsubscribe') {
+            if (method === 'daemon.event.unsubscribe') {
                 options.hub.setFilter(clientId, { channels: [] })
                 return { channels: [] }
             }

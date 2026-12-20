@@ -195,7 +195,7 @@ test('cli streams runtime.event notifications and serves concurrent heartbeat du
     send({
         jsonrpc: '2.0',
         id: 'approve',
-        method: 'permission.decide',
+        method: 'permission.request.decide',
         params: { request_id: requested.params.request_id, approve: true },
     })
     const decided = await reader.next((m) => m.id === 'approve')

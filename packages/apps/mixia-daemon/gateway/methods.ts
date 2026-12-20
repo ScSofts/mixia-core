@@ -76,26 +76,26 @@ export function createDaemonRouter(deps: DaemonMethodDependencies) {
             return null
         },
         /** List all registered core versions alongside the active and currently running IDs. */
-        'daemon.versions.list': (params) => {
+        'daemon.version.list': (params) => {
             parseParams(empty, params)
             return {
                 ...deps.registry.list(),
                 running: deps.supervisor.runningVersionId() ?? null,
             }
         },
-        /** Register a validated mixia-cli launch target in versions.json. */
-        'daemon.versions.register': (params) => {
+        /** Register a validated core launch target in versions.json. */
+        'daemon.version.register': (params) => {
             const input = parseParams(registerParam, params)
             return deps.registry.register(input)
         },
         /** Remove an inactive core version target from versions.json. */
-        'daemon.versions.remove': async (params) => {
+        'daemon.version.remove': async (params) => {
             const { id } = parseParams(removeParam, params)
             await deps.registry.remove(id, deps.supervisor.runningVersionId())
             return null
         },
         /** Drain current core, switch to another registered version and rollback on startup failure. */
-        'daemon.versions.switch': (params) => {
+        'daemon.version.switch': (params) => {
             const input = parseParams(switchParam, params)
             return deps.supervisor.switchVersion(input.id, {
                 drainTimeoutMs: input.drain_timeout_ms,

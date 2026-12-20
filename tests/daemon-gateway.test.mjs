@@ -105,7 +105,7 @@ test('gateway enforces remote-bind safety, bearer auth, single-use WS tickets an
         method: 'POST',
         headers: { ...authHeader, 'Content-Type': 'application/json' },
         body: JSON.stringify([
-            { jsonrpc: '2.0', id: 1, method: 'daemon.versions.list' },
+            { jsonrpc: '2.0', id: 1, method: 'daemon.version.list' },
             { jsonrpc: '2.0', id: 2, method: 'server.drain' },
         ]),
     })
@@ -135,7 +135,12 @@ test('gateway enforces remote-bind safety, bearer auth, single-use WS tickets an
     assert.equal(replyA.result.tag, 'A')
     assert.equal(replyB.result.tag, 'B')
 
-    clientB.send({ jsonrpc: '2.0', id: 'sub', method: 'daemon.subscribe', params: { channels: ['daemon'] } })
+    clientB.send({
+        jsonrpc: '2.0',
+        id: 'sub',
+        method: 'daemon.event.subscribe',
+        params: { channels: ['daemon'] },
+    })
     await clientB.next((m) => m.id === 'sub')
 
     clientA.send({

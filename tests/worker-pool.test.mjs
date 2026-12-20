@@ -90,7 +90,7 @@ test(
             runtime.tree(tid).map((item) => item.status),
             Array(6).fill('accepted'),
         )
-        assert.deepEqual(api.dispatch('worker.pool', {}), { maximum: 1, busy: 0, allocated: 1 })
+        assert.deepEqual(api.dispatch('worker.pool.status', {}), { maximum: 1, busy: 0, allocated: 1 })
     },
 )
 
@@ -199,10 +199,14 @@ test(
         const a = await runtime.start('work', 'a')
         await first.promise
         const b = await runtime.start('work', 'b')
-        assert.throws(() => api.dispatch('worker.resize', { maximum: 0 }), { code: 'INVALID' })
-        api.dispatch('worker.resize', { maximum: 2 })
+        assert.throws(() => api.dispatch('worker.pool.resize', { maximum: 0 }), { code: 'INVALID' })
+        api.dispatch('worker.pool.resize', { maximum: 2 })
         await second.promise
-        assert.deepEqual(api.dispatch('worker.resize', { maximum: 1 }), { maximum: 1, allocated: 2, busy: 2 })
+        assert.deepEqual(api.dispatch('worker.pool.resize', { maximum: 1 }), {
+            maximum: 1,
+            allocated: 2,
+            busy: 2,
+        })
         gate.resolve()
         const results = await Promise.all([runtime.wait(a), runtime.wait(b)])
         assert.deepEqual(

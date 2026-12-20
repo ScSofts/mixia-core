@@ -47,7 +47,7 @@ Replace `K` with the actual ID and send the next line to the same process.
 {"jsonrpc":"2.0","id":3,"method":"task.wait","params":{"tid":"K"}}
 ```
 
-The reply stays pending until the task finishes. Watch for `runtime.event` notifications addressed to the user. While waiting, use separate request IDs to inspect `permission.list` and respond with `permission.decide`. See the [example exchange](api.md#example-exchange). The reply with `id: 3` contains the final task status and any submitted result. Use `task.report` for usage totals. Inspect generated files in `$DATA_DIR/workspaces/website`.
+The reply stays pending until the task finishes. Watch for `runtime.event` notifications addressed to the user. While waiting, use separate request IDs to inspect `permission.request.list` and respond with `permission.request.decide`. See the [example exchange](api.md#example-exchange). The reply with `id: 3` contains the final task status and any submitted result. Use `task.report` for usage totals. Inspect generated files in `$DATA_DIR/workspaces/website`.
 
 ---
 

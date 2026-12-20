@@ -20,7 +20,7 @@ export function storageMethods(storage: Storage, initial: string) {
         'workspace.create': method(workspace, workspace, async (p) => ({
             workspace_id: await storage.create(p.workspace_id),
         })),
-        'workspace.knowledge': method(
+        'workspace.knowledge.read': method(
             scope,
             z.strictObject({ content: z.string(), revision: nonempty }),
             (p) => storage.document(p.workspace_id ?? initial),

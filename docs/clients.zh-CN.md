@@ -47,7 +47,7 @@ node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 {"jsonrpc":"2.0","id":3,"method":"task.wait","params":{"tid":"K"}}
 ```
 
-任务结束后才会收到该请求的响应。等待期间请留意发给用户的 `runtime.event` 通知。使用不同的请求 ID，通过 `permission.list` 查看待审批事项，并调用 `permission.decide` 作出决定。参见[交互示例](api.md#example-exchange)。`id: 3` 的响应包含最终任务状态和已提交的结果。使用 `task.report` 查看用量汇总，在 `$DATA_DIR/workspaces/website` 中检查生成文件。
+任务结束后才会收到该请求的响应。等待期间请留意发给用户的 `runtime.event` 通知。使用不同的请求 ID，通过 `permission.request.list` 查看待审批事项，并调用 `permission.request.decide` 作出决定。参见[交互示例](api.md#example-exchange)。`id: 3` 的响应包含最终任务状态和已提交的结果。使用 `task.report` 查看用量汇总，在 `$DATA_DIR/workspaces/website` 中检查生成文件。
 
 ---
 

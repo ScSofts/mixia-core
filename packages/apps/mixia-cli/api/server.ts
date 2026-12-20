@@ -55,8 +55,8 @@ export function serverMethods(
         'server.drain': method(drainParams, drainResultSchema, ({ timeout_ms }) =>
             onDrain(timeout_ms ?? 10_000),
         ),
-        'worker.pool': method(empty, pool, runtime.workerPool.status),
-        'worker.resize': method(z.strictObject({ maximum: size }), pool, ({ maximum }) => {
+        'worker.pool.status': method(empty, pool, runtime.workerPool.status),
+        'worker.pool.resize': method(z.strictObject({ maximum: size }), pool, ({ maximum }) => {
             runtime.workerPool.resize(maximum)
             return runtime.workerPool.status()
         }),

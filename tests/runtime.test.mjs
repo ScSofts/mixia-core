@@ -39,8 +39,20 @@ test('invalid request parameters cannot start a task or grant approval', async (
     const runtime = await createRuntime({ directory: temporaryDirectory(t) })
     const api = await createApi(runtime, 'work')
     assert.throws(() => api.dispatch('kernel.start', { prompt: 'work', extra: true }), { code: 'INVALID' })
-    assert.throws(() => api.dispatch('permission.decide', { request_id: 'id', approve: 'false' }), {
+    assert.throws(() => api.dispatch('permission.request.decide', { request_id: 'id', approve: 'false' }), {
         code: 'INVALID',
     })
+    assert.ok(Array.isArray(api.dispatch('worker.preset.list', {})))
+    assert.ok(Array.isArray(api.dispatch('permission.request.list', {})))
+    assert.equal(typeof (await api.dispatch('workspace.knowledge.read', {})).revision, 'string')
+    const removed = [
+        'worker.pool',
+        'worker.resize',
+        'worker.list',
+        'workspace.knowledge',
+        'permission.list',
+        'permission.decide',
+    ]
+    removed.forEach((name) => assert.throws(() => api.dispatch(name, {}), { code: 'UNKNOWN_METHOD' }))
     assert.deepEqual(runtime.tree(), [])
 })

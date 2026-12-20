@@ -64,7 +64,7 @@ and still share global/per-model inference capacity.
 
 The worker pool starts empty, grows on demand up to `limits.workers`, reuses idle
 worker processes by replacing their context and ability permissions, and retires idle
-worker processes after `workerIdleMs`. Use [worker.pool and worker.resize](../api.md)
+worker processes after `workerIdleMs`. Use [worker.pool.status and worker.pool.resize](../api.md)
 to inspect or change the live maximum, and `daemon.status` to inspect live managed
 kernel and worker process PIDs. Shrinking immediately closes excess idle workers and
 retires busy excess workers at turn or park boundaries without cancelling active turns.

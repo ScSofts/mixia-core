@@ -103,7 +103,7 @@ export function taskMethods(runtime: Runtime, initial: string) {
             runtime.compact(p.tid, { target_tokens: p.target_tokens }),
         ),
         'history.delete': method(kernel, ack, (p) => runtime.removeHistory(p.kernel_tid)),
-        'worker.list': method(empty, worker.array(), runtime.listWorkers),
+        'worker.preset.list': method(empty, worker.array(), runtime.listWorkers),
         'kernel.start': method(startParams, startResult, start),
         'session.list': method(
             empty,

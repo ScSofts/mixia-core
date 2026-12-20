@@ -184,9 +184,9 @@ All 27 `mixia-core` API methods in [api.md](api.md) are proxied transparently wh
 | `daemon.drain` | `[drain_timeout_ms]` | Gracefully drain and stop core without automatic restart |
 | `daemon.recovery.list` | — | Interrupted sessions discovered after crashes awaiting explicit `session.resume` |
 | `daemon.recovery.dismiss` | `tid` | Keep the interruption off future recovery lists while preserving its checkpoint |
-| `daemon.versions.list` | — | Active version ID, running version ID, and registered targets |
-| `daemon.versions.register` | `id`, `entry`, `[command]`, `[args]`, `[label]` | Validate and register a `mixia-cli` launch target |
-| `daemon.versions.remove` | `id` | Remove an inactive, non-running target (`BUSY` if active/running) |
-| `daemon.versions.switch` | `id`, `[drain_timeout_ms]`, `[rollback_on_failure]` | Drain, launch new target, verify health, commit `versions.json`, or automatically roll back on failure |
-| `daemon.subscribe` *(WS only)* | `[channels]`, `[workspace_id]`, `[kernel_tid]` | Set per-connection `runtime.event` / `daemon.event` push filter |
-| `daemon.unsubscribe` *(WS only)* | — | Pause all event push notifications on this WebSocket connection |
+| `daemon.version.list` | — | Active version ID, running version ID, and registered targets |
+| `daemon.version.register` | `id`, `entry`, `[command]`, `[args]`, `[label]` | Validate and register a core launch target |
+| `daemon.version.remove` | `id` | Remove an inactive, non-running target (`BUSY` if active/running) |
+| `daemon.version.switch` | `id`, `[drain_timeout_ms]`, `[rollback_on_failure]` | Drain, launch new target, verify health, commit `versions.json`, or automatically roll back on failure |
+| `daemon.event.subscribe` *(WS only)* | `[channels]`, `[workspace_id]`, `[kernel_tid]` | Set per-connection `runtime.event` / `daemon.event` push filter |
+| `daemon.event.unsubscribe` *(WS only)* | — | Pause all event push notifications on this WebSocket connection |

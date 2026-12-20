@@ -115,11 +115,11 @@ a decision.
 {"jsonrpc":"2.0","method":"runtime.event","params":{"type":"ability_requested","time":1797321600000,"tid":"K","kernel_tid":"K","target":"user","request_id":"R","abilities":["fs.read.global"]}}
 ```
 
-Inspect the reason and exact abilities with `permission.list`. For this example
+Inspect the reason and exact abilities with `permission.request.list`. For this example
 the project summary only needs local files, so the client denies the request.
 
 ```json
-{"jsonrpc":"2.0","id":"decision","method":"permission.decide","params":{"request_id":"R","approve":false}}
+{"jsonrpc":"2.0","id":"decision","method":"permission.request.decide","params":{"request_id":"R","approve":false}}
 ```
 
 A successful decision returns a separate acknowledgment. The original wait remains pending.
@@ -145,9 +145,9 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `server.heartbeat` | — | Operational health snapshot: `status` (`"ok"`), `time`, `uptime_ms`, `active_tasks` and `pending_permissions` |
 | `server.drain` | `[timeout_ms]` | Reject new starts, wait up to `timeout_ms` for active kernels, cancel leftovers and exit cleanly (`{ drained, cancelled_kernels }`) |
 | `rpc.hello` | `RpcCapabilities` | Optional `mixia-rpc` capability negotiation (`protocol`, `bidirectional`, `cancel`, `drain`, limits) |
-| `worker.list` | — | Effective worker presets with `id`, `name`, `description`, `model`, `skills` and `supported_abilities` |
-| `worker.pool` | — | Shared pool snapshot with `maximum`, `allocated` and `busy` counts |
-| `worker.resize` | `maximum` (positive integer) | Set the runtime worker maximum and return the updated pool snapshot |
+| `worker.preset.list` | — | Effective worker presets with `id`, `name`, `description`, `model`, `skills` and `supported_abilities` |
+| `worker.pool.status` | — | Shared pool snapshot with `maximum`, `allocated` and `busy` counts |
+| `worker.pool.resize` | `maximum` (positive integer) | Set the runtime worker pool maximum and return the updated pool snapshot |
 | `kernel.start` | `prompt`, [`workspace_id`], [`abilities`] | New `tid` and `workspace_id` |
 | `task.list` | [`kernel_tid`] | Tasks known to this process, optionally filtered by kernel |
 | `task.report` | `kernel_tid` | Current or checkpointed task tree, deliverables and totals |
@@ -155,15 +155,15 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `task.cancel` | `tid` | Cancel a task and its descendants, waiting for operations to stop |
 | `context.compact` | `tid`, [`target_tokens`] | Compact a task known to this process and return counts only |
 | `history.delete` | `kernel_tid` | Permanently remove an inactive session, its checkpoint and all its task histories |
-| `permission.list` | — | Pending requests addressed to the user, including reasons |
-| `permission.decide` | `request_id`, `approve` | Approve or deny with a JSON boolean |
+| `permission.request.list` | — | Pending permission requests addressed to the user, including reasons |
+| `permission.request.decide` | `request_id`, `approve` | Approve or deny a pending permission request with a JSON boolean |
 | `permission.grant`, `permission.revoke` | `tid`, `abilities` | Change task authority |
 | `lock.list` | [`workspace_id`] | Active write locks across all workspaces or in one workspace |
 | `session.list` | — | Checkpoint IDs, workspaces, creation times and statuses |
 | `session.resume` | `tid`, `prompt`, [`abilities`] | Start a new kernel in the saved workspace using the prior kernel's context |
 | `workspace.list` | — | Regular workspace IDs |
 | `workspace.create` | `workspace_id` | Create an isolated workspace |
-| `workspace.knowledge` | [`workspace_id`] | Shared `WORKSPACE.md` content and revision |
+| `workspace.knowledge.read` | [`workspace_id`] | Shared `WORKSPACE.md` content and revision |
 | `workspace.fork` | `destination`, [`workspace_id`] | Snapshot the workspace under a new ID |
 | `workspace.merge` | `source`, [`workspace_id`], [`review`] | Merge a related source into the workspace and return changes and conflicts |
 | `global.import` | `source`, `destination`, [`workspace_id`] | Copy a workspace path into global storage |

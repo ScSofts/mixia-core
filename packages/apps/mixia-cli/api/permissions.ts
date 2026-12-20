@@ -16,8 +16,8 @@ export function permissionMethods(runtime: Runtime) {
     /** Select only requests awaiting the user rather than an ancestor agent. */
     const requests = () => runtime.requests().filter((request) => request.approver === 'user')
     return {
-        'permission.list': method(empty, permission.array(), requests),
-        'permission.decide': method(
+        'permission.request.list': method(empty, permission.array(), requests),
+        'permission.request.decide': method(
             z.strictObject({ request_id: nonempty, approve: z.boolean() }),
             ack,
             (p) => {
