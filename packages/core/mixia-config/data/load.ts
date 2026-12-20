@@ -1,6 +1,7 @@
 import { join, resolve } from 'node:path'
 import { inspect, nonempty, resolvePath, runtimeError } from 'mixia-core'
 import { endpointSchema, globalSchema } from '../settings/schema.js'
+import { hostDefaults } from '../settings/defaults.js'
 import { validate, decode } from '../settings/toml.js'
 import { text } from './files.js'
 import { loadAgents } from './agents.js'
@@ -17,10 +18,10 @@ export async function loadConfiguration(directory: string, env: NodeJS.ProcessEn
         throw runtimeError('CONFIG', 'Missing ' + file + '. Run mixia-daemon --init --path $DATA_DIR')
     }
     const config = decode(globalSchema, await text(file), file)
-    const workspace = config.workspace ?? 'default'
-    const model = env.MIXIA_MODEL ?? config.model ?? 'gpt-4.1-mini'
+    const workspace = config.workspace ?? hostDefaults.workspace
+    const model = env.MIXIA_MODEL ?? config.model ?? hostDefaults.model
     validate(nonempty.trim().min(1), model, 'MIXIA_MODEL')
-    const persist = config.persist ?? true
+    const persist = config.persist ?? hostDefaults.persist
     const endpoint =
         env.MIXIA_CHAT_ENDPOINT === undefined
             ? config.chat_endpoint

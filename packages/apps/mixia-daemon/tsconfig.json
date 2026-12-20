@@ -7,5 +7,5 @@
   },
   "include": ["**/*.ts"],
   "exclude": ["dist", "template"],
-  "references": [{ "path": "../../core/mixia-rpc" }]
+  "references": [{ "path": "../../core/mixia-config" }, { "path": "../../core/mixia-rpc" }]
 }

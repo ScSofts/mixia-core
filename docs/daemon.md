@@ -2,7 +2,7 @@
 
 `mixia-daemon` owns host lifecycle management above `mixia-cli` / `mixia-core`:
 
-- **Home initialization (`--init`)**: Scaffolds both the core `$DATA_DIR` templates (`config.toml`, `SOUL.md`, `memory.md`, `workers/`, `skills/`, `abilities/`, `workspaces/global/`) and `$DATA_DIR/daemon/` (`daemon.toml`, `secrets.env`, `auth.token`, `versions.json`) idempotently.
+- **Home initialization (`--init`)** generates TOML from validated runtime settings and worker presets, installs editable starter files, and creates the private daemon directory. The provider key allowlist supplies empty, commented examples for `secrets.env`. Repeating initialization preserves existing files.
 - **Process supervision over `mixia-rpc` stdio**: Verifies startup (`rpc.hello` + `server.heartbeat`), monitors periodic heartbeats, detects broken pipes and abrupt exits, restarts with jittered exponential backoff, and opens a circuit breaker (`degraded`) on crash loops.
 - **Graceful drain & safe recovery**: Drains `mixia-cli` via `server.drain` before restart, shutdown, or version switch (escalating `SIGTERM` → `SIGKILL` on deadline). Runs pre-spawn and post-start reconcilers (stale `.cli.pid` cleanup and interrupted-session discovery) and **never replays interrupted side effects automatically**—clients inspect `daemon.recovery.list` and explicitly call `session.resume`.
 - **Core version registry & atomic switching**: Manages registered `mixia-cli` targets in `versions.json` and switches versions via drain-and-swap with automatic rollback if the new target fails startup verification.
@@ -11,16 +11,27 @@
 
 ## Quick Start
 
+Run the `daemon` script from the repository root after installing dependencies with Yarn Classic.
+It builds the workspaces and launches the daemon.
+
 ```bash
 DATA_DIR="$PWD/.mixia"
-node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
-node packages/apps/mixia-daemon/bin.js --path "$DATA_DIR"
+yarn daemon --init --path "$DATA_DIR"
+yarn daemon --path "$DATA_DIR"
 ```
 
-Flags:
+With npm, use `--` to forward the daemon flags.
+
+```bash
+DATA_DIR="$PWD/.mixia"
+MIXIA_HOME="$DATA_DIR" npm run daemon -- --init
+MIXIA_HOME="$DATA_DIR" npm run daemon
+```
+
+Both `yarn daemon` and `npm run daemon --` accept the following flags.
 
 ```text
-mixia-daemon [--init] [--path "$DATA_DIR"] [--host 127.0.0.1] [--port 4789] [--allow-remote] [--workspace default] [--core-entry path]
+[--init] [--path "$DATA_DIR"] [--host 127.0.0.1] [--port 4789] [--allow-remote] [--workspace default] [--core-entry path]
 ```
 
 Startup diagnostics and the listen URL/token file path go to `stderr`. The bearer token value is never printed to `stdout` or `stderr`.

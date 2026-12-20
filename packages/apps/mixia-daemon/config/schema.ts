@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { hostDefaults } from 'mixia-config'
+import { rpcError } from 'mixia-rpc'
+import { stringify } from 'smol-toml'
 import { isLoopbackHost } from '../security/auth.js'
 
 /** Default loopback host for the daemon HTTP and WebSocket gateway. */
@@ -36,7 +39,7 @@ export const networkSchema = z
 
 /** Validates the [supervisor] table in daemon.toml. */
 export const supervisorSchema = z.strictObject({
-    workspace: workspaceId.default('default'),
+    workspace: workspaceId.default(hostDefaults.workspace),
     startup_timeout_ms: positiveInt.default(10_000),
     heartbeat_interval_ms: positiveInt.default(5_000),
     heartbeat_timeout_ms: positiveInt.default(3_000),
@@ -66,39 +69,32 @@ export type SupervisorConfig = z.infer<typeof supervisorSchema>
 /** Validated root daemon.toml configuration structure. */
 export type DaemonTomlConfig = z.infer<typeof daemonTomlSchema>
 
-/** Render a default daemon.toml file incorporating optional initialization overrides. */
-export function defaultDaemonToml(
-    options: { host?: string; port?: number; allowRemote?: boolean; workspace?: string } = {},
-): string {
-    const host = options.host ?? DEFAULT_DAEMON_HOST
-    const port = options.port ?? DEFAULT_DAEMON_PORT
-    const allowRemote = options.allowRemote ?? false
-    const workspace = options.workspace ?? 'default'
-    return [
-        '[network]',
-        `host = "${host}"`,
-        `port = ${port}`,
-        `allow_remote = ${allowRemote}`,
-        'max_body_bytes = 16777216',
-        'max_ws_clients = 64',
-        'max_client_buffered_bytes = 4194304',
-        'ws_ticket_ttl_ms = 30000',
-        'ws_ping_interval_ms = 30000',
-        '',
-        '[supervisor]',
-        `workspace = "${workspace}"`,
-        'startup_timeout_ms = 10000',
-        'heartbeat_interval_ms = 5000',
-        'heartbeat_timeout_ms = 3000',
-        'max_missed_heartbeats = 3',
-        'drain_timeout_ms = 15000',
-        'kill_grace_ms = 5000',
-        'restart_base_ms = 500',
-        'restart_max_ms = 30000',
-        'max_restarts = 5',
-        'restart_window_ms = 60000',
-        'stable_ms = 30000',
-        'stderr_buffer_lines = 200',
-        '',
-    ].join('\n')
+/** Listener and workspace flags shared by initialization and startup. Port zero requests an ephemeral port. */
+export interface DaemonSettingsOverrides {
+    host?: string
+    port?: number
+    allowRemote?: boolean
+    workspace?: string
+}
+
+/** Apply only supported flags and enforce the same bind policy on generated and loaded settings. */
+export function resolveDaemonSettings(options: DaemonSettingsOverrides, base = daemonTomlSchema.parse({})) {
+    const parsed = daemonTomlSchema.safeParse({
+        network: {
+            ...base.network,
+            host: options.host ?? base.network.host,
+            port: options.port ?? base.network.port,
+            allow_remote: options.allowRemote ?? base.network.allow_remote,
+        },
+        supervisor: { ...base.supervisor, workspace: options.workspace ?? base.supervisor.workspace },
+    })
+    if (!parsed.success) {
+        throw rpcError('CONFIG', parsed.error.issues[0]?.message ?? 'Invalid daemon configuration')
+    }
+    return parsed.data
+}
+
+/** Serialize validated schema defaults and initialization flags, excluding credentials and host paths. */
+export function defaultDaemonToml(options: DaemonSettingsOverrides = {}): string {
+    return stringify(resolveDaemonSettings(options))
 }

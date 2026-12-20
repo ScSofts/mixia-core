@@ -147,14 +147,14 @@ yarn build
 
 ### 2. Initialize a Private Mixia Home
 
-Initialize `$DATA_DIR` once via `mixia-daemon --init` to install the default `config.toml`, `SOUL.md`, `memory.md`, worker templates, starter skill, `global` workspace, and `$DATA_DIR/daemon/` (`daemon.toml`, `secrets.env`, `auth.token`, `versions.json`). Existing files are preserved if re-run.
+Run initialization from the repository root. Mixia generates the root, worker, and daemon TOML files from validated runtime defaults and worker presets. It also installs `SOUL.md`, `memory.md`, a starter skill, the `global` workspace, and private daemon files. Running it again fills in missing files and preserves your edits.
 
 ```bash
 DATA_DIR="$PWD/.mixia"
-node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
+yarn daemon --init --path "$DATA_DIR"
 ```
 
-> With workspace bins linked on `PATH`, you can run `mixia-daemon --init --path "$DATA_DIR"`, `mixia-daemon --path "$DATA_DIR"`, or run the headless stdio server directly via `mixia --path "$DATA_DIR" website`.
+With npm, use `MIXIA_HOME="$DATA_DIR" npm run daemon -- --init`. The extra `--` forwards the flags to the daemon.
 
 The daemon remembers dismissed and successfully resumed interruptions across restarts. The original checkpoint remains available. See [session recovery](docs/daemon.md#recovery-across-restarts).
 
@@ -163,10 +163,12 @@ The daemon remembers dismissed and successfully resumed interruptions across res
 Store provider keys in `$DATA_DIR/daemon/secrets.env` (e.g., `OPENAI_API_KEY=...` or `MIXIA_CHAT_ENDPOINT=...` / `MIXIA_CHAT_KEY=...`) and start `mixia-daemon`:
 
 ```bash
-node packages/apps/mixia-daemon/bin.js --path "$DATA_DIR"
+yarn daemon --path "$DATA_DIR"
 ```
 
-Or run the headless stdio core server directly without the daemon:
+With npm, use `MIXIA_HOME="$DATA_DIR" npm run daemon`.
+
+For a headless stdio client, launch the CLI directly with Node to keep package manager logs off the JSON-RPC stream.
 
 **OpenAI Responses API:**
 

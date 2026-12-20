@@ -1,13 +1,20 @@
 # Data directory and configuration
 
-Build the Yarn workspaces before using the local `mixia-daemon` or `mixia` commands.
-In a checkout, `node packages/apps/mixia-daemon/bin.js` runs the daemon and
-`node packages/apps/mixia-cli/bin.js` runs the headless core server directly.
+Run these commands from the repository root after installing dependencies with Yarn Classic.
+The `daemon` script builds the workspaces before launching the daemon.
 
 ```bash
 DATA_DIR="$PWD/.mixia"
-node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
-node packages/apps/mixia-daemon/bin.js --path "$DATA_DIR"
+yarn daemon --init --path "$DATA_DIR"
+yarn daemon --path "$DATA_DIR"
+```
+
+Alternatively, run the same script with npm. Setting `MIXIA_HOME` for each command keeps paths with spaces intact when npm forwards arguments on Windows.
+
+```bash
+DATA_DIR="$PWD/.mixia"
+MIXIA_HOME="$DATA_DIR" npm run daemon -- --init
+MIXIA_HOME="$DATA_DIR" npm run daemon
 ```
 
 To run the headless stdio core server directly without the daemon:
@@ -21,10 +28,12 @@ working directory. When omitted, Mixia uses `MIXIA_HOME` and then `.mixia`.
 An optional positional workspace overrides the startup workspace for `mixia-cli`, for
 example `node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website`.
 
-Initialization belongs to `mixia-daemon --init`. It installs
-[the bundled template](../packages/apps/mixia-daemon/template) together with
-`$DATA_DIR/daemon/` (`daemon.toml`, `secrets.env`, `auth.token`, `versions.json`) and
-exits. It fills missing files and preserves existing ones. Normal startup requires a
+The daemon's `--init` option generates the root and worker TOML files from
+[runtime defaults and presets](../packages/core/mixia-config/settings/defaults.ts).
+It validates listener and workspace flags against the [daemon schema](../packages/apps/mixia-daemon/config/schema.ts)
+before writing `daemon.toml`. It also installs [editable starter files](../packages/apps/mixia-daemon/template)
+and initializes `secrets.env`, `auth.token`, and `versions.json` under `$DATA_DIR/daemon/`.
+It fills missing files and preserves existing ones. Normal startup requires a
 root `config.toml`. If missing, Mixia exits with status 1, writes the initialization
 command to stderr and leaves the directory unchanged. Core server stdout carries only
 [JSON Lines messages](api.md). See [daemon configuration](daemon.md) for `daemon.toml`
@@ -65,25 +74,9 @@ Edit `config.toml` and restart the server. Mixia uses `smol-toml` to decode the 
 and Zod to validate global, worker and workspace settings. Unknown settings, invalid
 TOML and references to missing skills cause startup errors.
 
-```toml
-workspace = "default"
-model = "gpt-4.1-mini"
-persist = true
-skills = []
-
-[limits]
-depth = 8
-concurrency = 8
-workers = 4
-workerIdleMs = 30000
-agentMs = 180000
-perModel = 4
-active = 64
-rounds = 100
-toolMs = 60000
-lockMs = 30000
-contextChars = 100000
-```
+Inspect the generated `config.toml` for the defaults in your installed version.
+Uncapped token and cost budgets are omitted. Generated worker files leave `model`
+unset so workers inherit later model changes.
 
 - `workspace` selects the initial workspace. If the key is absent, the fallback
   is `default`. Initialization creates only the global workspace. The server creates

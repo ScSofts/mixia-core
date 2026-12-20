@@ -147,14 +147,14 @@ yarn build
 
 ### 2. 初始化私有 Mixia 主目录
 
-首次运行通过 `mixia-daemon --init` 初始化 `$DATA_DIR`，写入默认 `config.toml`、`SOUL.md`、`memory.md`、Worker 模板、示例技能、`global` 工作区以及 `$DATA_DIR/daemon/`（`daemon.toml`、`secrets.env`、`auth.token`、`versions.json`）；重复执行会保留已有修改：
+在仓库根目录执行初始化。Mixia 根据经过校验的运行时默认值和 Worker 预设，生成根目录、Worker 和守护进程的 TOML 配置文件，同时安装 `SOUL.md`、`memory.md`、示例技能、`global` 工作区和守护进程的私有文件。再次执行只会补齐缺失的文件，并保留已有修改。
 
 ```bash
 DATA_DIR="$PWD/.mixia"
-node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
+yarn daemon --init --path "$DATA_DIR"
 ```
 
-> 若已将工作区可执行文件加入 `PATH`，可直接运行 `mixia-daemon --init --path "$DATA_DIR"`、`mixia-daemon --path "$DATA_DIR"`，或使用 `mixia --path "$DATA_DIR" website` 直接启动无头 stdio 核心服务端。
+使用 npm 时，运行 `MIXIA_HOME="$DATA_DIR" npm run daemon -- --init`。额外的 `--` 用于将参数传递给守护进程。
 
 守护进程重启后，已忽略或已成功恢复的中断会话不会再次出现在恢复列表中。原始检查点仍会保留。详见[会话恢复](docs/daemon.md#recovery-across-restarts)。
 
@@ -163,10 +163,12 @@ node packages/apps/mixia-daemon/bin.js --init --path "$DATA_DIR"
 将模型密钥写入 `$DATA_DIR/daemon/secrets.env`（如 `OPENAI_API_KEY=...` 或 `MIXIA_CHAT_ENDPOINT=...` / `MIXIA_CHAT_KEY=...`），然后启动 `mixia-daemon`：
 
 ```bash
-node packages/apps/mixia-daemon/bin.js --path "$DATA_DIR"
+yarn daemon --path "$DATA_DIR"
 ```
 
-或者无需守护进程，直接运行无头 stdio 核心服务：
+使用 npm 时，运行 `MIXIA_HOME="$DATA_DIR" npm run daemon`。
+
+如需通过 stdio 连接无头服务，请直接用 Node 启动 CLI，避免包管理器的日志混入 JSON-RPC 消息流。
 
 **OpenAI Responses API：**
 

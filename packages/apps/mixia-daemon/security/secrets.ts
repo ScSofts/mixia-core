@@ -11,6 +11,15 @@ export const ALLOWED_SECRET_KEYS: readonly string[] = [
     'MIXIA_OUTPUT_PRICE',
 ]
 
+/** List only commented, empty entries for permitted keys without reading environment values. */
+export function initialSecrets() {
+    return [
+        '# Mixia daemon-managed provider secrets (chmod 600).',
+        ...ALLOWED_SECRET_KEYS.map((key) => '# ' + key + '='),
+        '',
+    ].join('\n')
+}
+
 /** Safe host runtime, path and proxy variables forwarded to the supervised mixia-cli child. */
 export const ALLOWED_TRANSPORT_KEYS: readonly string[] = [
     'PATH',

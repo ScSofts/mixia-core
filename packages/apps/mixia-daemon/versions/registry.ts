@@ -77,6 +77,18 @@ async function verifyEntryFile(entryPath: string): Promise<string> {
     return resolved
 }
 
+/** Seed both home initialization and missing registry recovery with the same validated local target. */
+export function initialRegistry(entry: string) {
+    const local = {
+        id: 'local',
+        command: process.execPath,
+        entry,
+        label: 'default-local',
+        registered_at: Date.now(),
+    }
+    return registryFileSchema.parse({ active: local.id, targets: { [local.id]: local } })
+}
+
 /** Load or seed the persistent mixia-core version registry from versions.json. */
 export async function createVersionRegistry(
     filePath: string,
@@ -95,19 +107,7 @@ export async function createVersionRegistry(
             throw error
         }
         const entry = await verifyEntryFile(resolve(fallbackEntry))
-        data = {
-            active: 'local',
-            targets: {
-                local: {
-                    id: 'local',
-                    command: process.execPath,
-                    entry,
-                    args: [],
-                    label: 'default-local',
-                    registered_at: Date.now(),
-                },
-            },
-        }
+        data = initialRegistry(entry)
         await writeJsonAtomic(filePath, data)
     }
 

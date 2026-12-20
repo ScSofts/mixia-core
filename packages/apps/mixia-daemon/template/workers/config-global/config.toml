@@ -1,4 +1,0 @@
-name = "config-global"
-description = "Modify the global agent model, kernel skills and generation settings in config.toml."
-skills = []
-supported_abilities = ["config.global"]

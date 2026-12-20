@@ -14,6 +14,9 @@ export const contextDefaults = {
     max_levels: 2,
 } as const
 
+/** Supply the per-read token budget and per-round request quota for private history recall. */
+export const retrievalDefaults = { enabled: true, max_tokens: 4096, max_requests: 8 } as const
+
 /** Define default inline tool-result limits, RAM cache budget and additional UTF-8 page ceiling. */
 export const viewDefaults = {
     max_bytes: 8192,

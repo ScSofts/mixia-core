@@ -2,18 +2,17 @@ import { copyFile, constants, lstat, mkdir, readdir, writeFile } from 'node:fs/p
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkRpc, rpcError } from 'mixia-rpc'
-import { defaultDaemonToml } from '../config/schema.js'
+import { initialConfiguration } from 'mixia-config'
+import { defaultDaemonToml, type DaemonSettingsOverrides } from '../config/schema.js'
 import { generateToken } from '../security/auth.js'
+import { initialSecrets } from '../security/secrets.js'
+import { initialRegistry } from '../versions/registry.js'
 
 const templateDir = fileURLToPath(new URL('../../template/', import.meta.url))
 const bundledCoreEntry = fileURLToPath(new URL('../../../mixia-cli/bin.js', import.meta.url))
 
 /** Options customizing default daemon scaffolding created during home initialization. */
-export interface InitializeHomeOptions {
-    host?: string
-    port?: number
-    allowRemote?: boolean
-    workspace?: string
+export interface InitializeHomeOptions extends DaemonSettingsOverrides {
     coreEntry?: string
 }
 
@@ -53,16 +52,19 @@ async function installFile(from: string, to: string) {
     }
 }
 
-/** Recursively install missing template files and write config.toml last so retries remain safe. */
-async function installDirectory(from: string, to: string) {
+/** Require a real directory before installing any files beneath it. */
+async function ensureDirectory(to: string) {
     const existing = await inspectPath(to)
     checkRpc(!existing || existing.isDirectory(), 'Expected directory ' + to, 'CONFIG')
     if (!existing) {
         await mkdir(to, { mode: 0o700 })
     }
-    const names = (await readdir(from)).sort(
-        (a, b) => Number(a === 'config.toml') - Number(b === 'config.toml'),
-    )
+}
+
+/** Copy editable instructions, skills and abilities without replacing existing user content. */
+async function installDirectory(from: string, to: string) {
+    await ensureDirectory(to)
+    const names = await readdir(from)
     for (const name of names) {
         const source = join(from, name)
         const install = (await inspectPath(source))?.isDirectory() ? installDirectory : installFile
@@ -70,12 +72,12 @@ async function installDirectory(from: string, to: string) {
     }
 }
 
-/** Write a missing daemon file exclusively with restricted permissions while preserving edits. */
-async function ensureFile(target: string, content: string, mode: number) {
+/** Write a missing private file exclusively while preserving user edits. */
+async function ensureFile(target: string, content: string) {
     const existing = await inspectPath(target)
     checkRpc(!existing || existing.isFile(), 'Expected file ' + target, 'CONFIG')
     if (!existing) {
-        await writeFile(target, content, { flag: 'wx', mode })
+        await writeFile(target, content, { flag: 'wx', mode: 0o600 })
     }
 }
 
@@ -87,11 +89,21 @@ function resolveHomeDirectory(directory: string): string {
     return resolve(directory)
 }
 
-/** Prepare the Mixia core data directory and return its absolute path after template installation. */
+/** Generate worker settings first so the root configuration marks a complete core installation. */
 export async function initializeData(directory: string): Promise<string> {
     const root = resolveHomeDirectory(directory)
+    const settings = initialConfiguration()
     await mkdir(root, { recursive: true, mode: 0o700 })
     await installDirectory(templateDir, root)
+    const workers = join(root, 'workers')
+    await ensureDirectory(workers)
+    for (const worker of settings.workers) {
+        const folder = join(workers, worker.id)
+        await ensureDirectory(folder)
+        await ensureFile(join(folder, 'SOUL.md'), worker.instructions + '\n')
+        await ensureFile(join(folder, 'config.toml'), worker.toml)
+    }
+    await ensureFile(join(root, 'config.toml'), settings.toml)
     return root
 }
 
@@ -104,13 +116,10 @@ export async function initializeHome(
     directory: string,
     options: InitializeHomeOptions = {},
 ): Promise<InitializedHome> {
+    const toml = defaultDaemonToml(options)
     const root = await initializeData(directory)
     const daemonDir = join(root, 'daemon')
-    const existingDir = await inspectPath(daemonDir)
-    checkRpc(!existingDir || existingDir.isDirectory(), 'Expected directory ' + daemonDir, 'CONFIG')
-    if (!existingDir) {
-        await mkdir(daemonDir, { mode: 0o700 })
-    }
+    await ensureDirectory(daemonDir)
 
     const daemonConfig = join(daemonDir, 'daemon.toml')
     const secretsFile = join(daemonDir, 'secrets.env')
@@ -118,28 +127,10 @@ export async function initializeHome(
     const versionsFile = join(daemonDir, 'versions.json')
     const entry = resolve(options.coreEntry ?? defaultCoreEntry())
 
-    const initialVersions = {
-        active: 'local',
-        targets: {
-            local: {
-                id: 'local',
-                command: process.execPath,
-                entry,
-                args: [],
-                label: 'default-local',
-                registered_at: Date.now(),
-            },
-        },
-    }
-
-    await ensureFile(
-        secretsFile,
-        '# Mixia daemon-managed provider secrets (chmod 600).\n# OPENAI_API_KEY=\n# MIXIA_CHAT_KEY=\n',
-        0o600,
-    )
-    await ensureFile(tokenFile, generateToken(32) + '\n', 0o600)
-    await ensureFile(versionsFile, JSON.stringify(initialVersions, null, 2) + '\n', 0o600)
-    await ensureFile(daemonConfig, defaultDaemonToml(options), 0o600)
+    await ensureFile(secretsFile, initialSecrets())
+    await ensureFile(tokenFile, generateToken(32) + '\n')
+    await ensureFile(versionsFile, JSON.stringify(initialRegistry(entry), null, 2) + '\n')
+    await ensureFile(daemonConfig, toml)
 
     return { root, daemonDir, daemonConfig, secretsFile, tokenFile, versionsFile }
 }

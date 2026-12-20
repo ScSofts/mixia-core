@@ -4,19 +4,15 @@ import { parse } from 'smol-toml'
 import { checkRpc, rpcError } from 'mixia-rpc'
 import {
     daemonTomlSchema,
-    networkSchema,
-    supervisorSchema,
+    resolveDaemonSettings,
+    type DaemonSettingsOverrides,
     type NetworkConfig,
     type SupervisorConfig,
 } from './schema.js'
 import { MIN_TOKEN_LENGTH } from '../security/auth.js'
 
 /** Runtime CLI or programmatic overrides applied on top of daemon.toml. */
-export interface DaemonConfigOverrides {
-    host?: string
-    port?: number
-    allowRemote?: boolean
-    workspace?: string
+export interface DaemonConfigOverrides extends DaemonSettingsOverrides {
     token?: string
     coreEntry?: string
 }
@@ -114,31 +110,11 @@ export async function loadDaemonConfig(
     }
 
     const base = parseDaemonToml(await readFile(paths.daemonConfig, 'utf8'), paths.daemonConfig)
-    const mergedNetwork = networkSchema.safeParse({
-        ...base.network,
-        host: overrides.host ?? base.network.host,
-        port: overrides.port ?? base.network.port,
-        allow_remote: overrides.allowRemote ?? base.network.allow_remote,
-    })
-    if (!mergedNetwork.success) {
-        throw rpcError('CONFIG', mergedNetwork.error.issues[0]?.message ?? 'Invalid network configuration')
-    }
-    const mergedSupervisor = supervisorSchema.safeParse({
-        ...base.supervisor,
-        workspace: overrides.workspace ?? base.supervisor.workspace,
-    })
-    if (!mergedSupervisor.success) {
-        throw rpcError(
-            'CONFIG',
-            mergedSupervisor.error.issues[0]?.message ?? 'Invalid supervisor configuration',
-        )
-    }
-
+    const settings = resolveDaemonSettings(overrides, base)
     const token = await loadBearerToken(paths.tokenFile, overrides.token)
     return {
         paths,
-        network: mergedNetwork.data,
-        supervisor: mergedSupervisor.data,
+        ...settings,
         token,
         coreEntry: overrides.coreEntry ? resolve(overrides.coreEntry) : undefined,
     }

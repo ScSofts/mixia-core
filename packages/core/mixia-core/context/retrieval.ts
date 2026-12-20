@@ -2,7 +2,12 @@ import type { Settings } from '../runtime/options.js'
 import { tokenCounter } from './budget.js'
 import type { State } from '../task/state.js'
 import type { ContextOptions, CompactOptions, CompactResult } from '../schema/context.js'
-import { listContextSchema, readContextSchema, searchContextSchema } from '../schema/context.js'
+import {
+    listContextSchema,
+    readContextSchema,
+    retrievalDefaults,
+    searchContextSchema,
+} from '../schema/context.js'
 import { check } from '../common.js'
 import type { HistoryReader } from 'mixia-history'
 import type { Message } from '../contracts.js'
@@ -21,13 +26,17 @@ export function readerFor(
     /** Check the operation lifetime and consume one recall request. */
     function reader() {
         guard()
-        check(policy?.enabled !== false, 'Recall disabled', 'DENIED')
+        check(policy?.enabled ?? retrievalDefaults.enabled, 'Recall disabled', 'DENIED')
         const { state } = s.history
         if (state.round !== s.task.rounds) {
             state.round = s.task.rounds
             state.requested = 0
         }
-        check(++state.requested <= (policy?.max_requests ?? 8), 'Recall limit reached', 'LIMIT')
+        check(
+            ++state.requested <= (policy?.max_requests ?? retrievalDefaults.max_requests),
+            'Recall limit reached',
+            'LIMIT',
+        )
         return s.history.reader(s.task.abilities)
     }
     return {
@@ -83,7 +92,7 @@ function readPage(
 export function recall(s: State, name: string, input: unknown, options: Settings) {
     const settings = options.context ?? {}
     const reader = readerFor(s, settings)
-    const limit = settings.retrieval?.max_tokens ?? 4096
+    const limit = settings.retrieval?.max_tokens ?? retrievalDefaults.max_tokens
     if (name === 'context-read') {
         return readPage(s, reader, input, limit, tokenCounter(options, s.model))
     }

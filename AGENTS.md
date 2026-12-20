@@ -16,6 +16,7 @@
 - Break features into the smallest cohesive functions and modules. Group related files in the directory for their responsibility. Keep package entry points focused on the public API.
 - Give each module one responsibility. Consolidate related helpers and keep implementation files out of unrelated directories and package roots.
 - Centralize repeated logic in one shared implementation. Reuse it at every call site.
+- Generate configuration files from the same typed defaults, schemas and presets used at runtime. Validate the data and use a format serializer. Never duplicate defaults in handwritten configuration templates or interpolate values into configuration text. Preserve existing user files on reinitialization and test that generated settings load correctly.
 - Keep each file at or below 300 lines, including comments and blank lines. The only exception is a single long algorithm that must stay together. Move unrelated code out of that file.
 
 ## Functional programming and control flow
