@@ -52,9 +52,16 @@ can be regenerated from the saved boundary and original messages.
 
 ## Compact and recall interfaces
 
-Core owns `runtime.compact(tid, options)`, the `context-compact` syscall and the
-client's `context.compact` method. A tool receives `context.compact(options)`
-and a task-scoped `history` reader through its execution context. The optional
+Core owns `runtime.compact(tid, options)`, `runtime.switchModel(options)`, the
+`context-compact` syscall and the client's `context.compact` and `model.switch`
+methods. Each model profile in `[models.<id>]` can declare its own `context_window`
+and `reserve_tokens`, which `context/budget.ts` resolves before falling back to
+global `[context].window` / `[context].reserve` and `limits.contextChars`. When
+`model.switch` switches an active task to a different model, the runtime compacts
+the task's live conversation against the **target model's** context budget before
+applying the switch, rejecting with `LIMIT` without mutating state if mandatory
+instructions cannot fit. A tool receives `context.compact(options)` and a
+task-scoped `history` reader through its execution context. The optional
 `history.remove(kernelId)` requires an explicit `history.delete` tool grant.
 Deleting an inactive session removes its checkpoint and kernel and worker journals.
 
@@ -107,21 +114,18 @@ Without a message ID, `context-read` uses the last compacted record. Use
 - With persistence disabled, recall ends with the task's lifetime. The public
   API exposes compact and delete operations without returning historical text.
 
-## Implementation sequence
+## Implementation modules
 
 Paths are relative to `packages/core/mixia-core` unless noted otherwise.
 
-| Phase | Change points | Work |
+| Area | Modules | Responsibility |
 |---|---|---|
-| 1. Record | `task/state.ts`, `task/registry.ts`, `runtime/engine.ts`, `runtime/runtime.ts`, `runtime/inference.ts`, `runtime/response.ts` | Centralize history writes in `context/history.ts`. Assign IDs and preserve the boundary between resumed and current work. |
-| 2. Select | `context/assemble.ts`, `runtime/assignment.ts`, `runtime/options.ts` | Move selection to pure functions in `context/budget.ts` and `context/window.ts`. Keep request assembly provider-independent. |
-| 3. Recall | `model/protocol.ts`, `syscall/context.ts`, runtime call dispatch | Define the Zod input, implement task-local pagination and enforce access and size limits. |
-| 4. Resume | `runtime/sessions.ts`, `runtime/archive.ts`, `mixia-cli/api/tasks.ts` | Version the saved kernel history. Load earlier checkpoints as plain turns, preserve their order and leave unknown origins untrusted. |
-| 5. Summarize | `context/summary.ts`, `runtime/inference.ts`, scheduler | Add optional prose summarization only after evaluation. Charge usage, honor cancellation and release inference slots before scheduling more work. Fall back to deterministic selection on failure. |
-
-For new configuration fields, update `contracts/agent.ts`, `schema/settings.ts`,
-`mixia-config/settings/schema.ts`, the TOML template and the configuration guide
-together. Keep provider-specific counting outside core.
+| Record | `context/history.ts`, `task/state.ts`, `task/registry.ts` | Maintain task-local message streams, pinned IDs, transient recalls and monotonic compaction boundaries. |
+| Budget & compact | `context/budget.ts`, `context/compression/{compact,policy,selection,summary,excerpts}.ts` | Resolve per-model `context_window` / `reserve_tokens` (or global fallbacks), partition mandatory vs. optional exchanges and emit deterministic extracts. |
+| Live switch | `runtime/model-catalog.ts`, `runtime/model-switch.ts`, `process/{state,channel-ops}.ts` | Compact an active task against the target model's context budget before applying a live `model.switch`. |
+| Recall | `context/retrieval.ts`, `syscall/context.ts`, `process/state.ts` | Enforce task-local pagination, search, UTF-16 byte/page reads, per-round quotas and live grant rechecks. |
+| Resume | `runtime/sessions.ts`, `runtime/archive.ts`, `packages/apps/mixia-cli/api/tasks.ts` | Persist versioned kernel checkpoints and restore prior history and view metadata cleanly on `session.resume`. |
+| Future prose summaries | *(deferred)* | Optional model-generated prose summarization after long-session evaluation, keeping deterministic selection as fallback. |
 
 ## Acceptance criteria
 

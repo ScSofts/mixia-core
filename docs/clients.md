@@ -60,15 +60,20 @@ import { createRuntime } from 'mixia-core'
 import { filesystem, verification } from 'mixia-fs'
 import { sharing } from 'mixia-share'
 import { loadConfiguration } from 'mixia-config'
-import { chatCompletions, openAI } from 'mixia-openai'
+import { openAIAdapters } from 'mixia-openai'
 
-const { model, provider } = await loadConfiguration('.mixia')
-const { adapter, api_key, ...options } = provider
-const connect = { 'openai-responses': openAI, 'chat-completions': chatCompletions }[adapter]
+const { model, models, providerBundle } = await loadConfiguration('.mixia')
+const routes = Object.fromEntries(
+    Object.entries(providerBundle.models).map(([id, entry]) => {
+        const { adapter, api_key, ...options } = entry.provider
+        return [id, openAIAdapters[adapter]({ ...options, apiKey: api_key })]
+    }),
+)
 const runtime = await createRuntime({
     directory: '.mixia/workspaces',
     model,
-    models: { [model]: connect({ ...options, apiKey: api_key }) },
+    modelProfiles: models,
+    models: routes,
     limits: { depth: 4, concurrency: 3, rounds: 40, tokens: 100_000 },
 })
 
@@ -90,6 +95,7 @@ const result = await runtime.wait(tid)
 console.log(result)
 ```
 
+- **Live model & effort switching**: Inspect profiles with `runtime.listModels()` and call `await runtime.switchModel({ tid, model, reasoning_effort })` to switch a running task (compacting automatically to fit the target model's context window) or omit `tid` to update the default for future tasks.
 - **Observe live events**: Iterate `runtime.stream(signal)` before starting work to consume operational `RuntimeEvent` records.
 - **Interactive approvals**: On `ability_requested` events targeting `user`, inspect `runtime.requests()` and resolve them via `runtime.decide(requestId, approved)`.
 - **Custom ability packs**: Register packs with Zod 4 `z.strictObject(...)` argument schemas so the runtime automatically derives model-facing JSON Schema and validates arguments before checking grants.

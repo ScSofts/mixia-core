@@ -7,7 +7,7 @@
 - **Graceful drain & safe recovery**: Drains active kernels and shuts down all kernel and idle worker child processes on restart, shutdown, or version switch. Runs pre-spawn and post-start reconcilers (stale `.cli.pid` cleanup, orphaned Docker sandbox container removal, and interrupted-session discovery) and **never replays interrupted side effects automatically**—clients inspect `daemon.recovery.list` and explicitly call `session.resume`.
 - **Docker sandbox execution (`[sandbox]` in `daemon.toml`)**: Always active. Binds one hardened Docker container per occupied worker slot and one strictly read-only workspace container per active kernel (with writable container `tmpfs` at `/tmp` and `/scratch`), enforcing Bash, Python and Node.js policies independently and blocking `WORKSPACE.md` / `workspace-config.toml` writes inside containers. Uses the direct Docker Engine Unix socket (`transport = "auto"`) and Linux `rslave` live RO ↔ RW mount switching (`mount_mode = "auto"`) when available (with portable container-recreation fallback), quarantines failed teardowns, and reconciles orphaned containers and stale `.sandbox-mounts/` on startup/restart.
 - **Core version registry & atomic switching**: Tracks the active target (`local` direct runtime by default, plus optional registered external targets) in `versions.json` with automatic rollback on startup failure. Overwriting or removing the active or currently running version ID is rejected with `BUSY`.
-- **Model settings** live in [`$DATA_DIR/config.toml`](configuration.md#model-provider). The daemon reads configuration on startup or `daemon.restart` and forwards provider settings privately via IPC to kernel and worker processes.
+- **Model settings** live in [`$DATA_DIR/config.toml`](configuration.md#model-provider) (`[provider]` and optional `[models.<id>]` profiles with per-model context windows and `reasoning_effort`). The daemon reads configuration on startup or `daemon.restart` and forwards the private provider routing bundle via IPC to kernel and worker processes. Clients can inspect profiles with `model.list` and switch models or reasoning effort live with `model.switch`.
 - **Centralized size-bounded operational logging (`$DATA_DIR/logs/`)**: All daemon, kernel and worker operational logs are written exclusively by the daemon into category directories (`logs/daemon/`, `logs/kernels/`, `logs/workers/`) as redacted JSON Lines. Kernel and worker processes forward structured IPC logs and `stderr` to the daemon. Configured under `[logging]` in `daemon.toml` (default `level = "info"`, `max_file_bytes = 10485760` / 10 MiB, `max_files = 3` retaining `.log`, `.log.1`, `.log.2` and deleting the oldest file when rotating). Logging is best-effort so disk write errors never crash active tasks; write failures increment `logging.failed_writes` in `daemon.status` and emit rate-limited stderr warnings (it is not a durable audit log).
 - **Authenticated multi-client HTTP + WebSocket JSON-RPC 2.0 gateway**: Supports concurrent clients with isolated request ID spaces, bearer authentication, single-use WebSocket tickets, live `runtime.event` and `daemon.event` push fan-out, subscription filtering, and slow-client eviction.
 
@@ -146,8 +146,8 @@ Reconnect clients using the returned URL. If configuration validation fails, the
 
 ```text
 $DATA_DIR/
-├── config.toml              # Core runtime config (read by mixia-cli)
-├── .cli.pid                 # Exclusive lease held by supervised mixia-cli
+├── config.toml              # Core runtime & model config (read by mixia-daemon / mixia-cli)
+├── .cli.pid                 # Exclusive lease held by standalone mixia-cli or external core target
 ├── workspaces/              # Isolated project workspaces & checkpoints
 ├── .sandbox-mounts/         # Ephemeral Linux rslave staging mounts (created when rslave mode is active)
 ├── history/                 # Private agent journals
@@ -188,7 +188,7 @@ The daemon commits updates to `state.json` and `versions.json` in order within e
 
 ## Daemon Control Methods (`daemon.*`)
 
-All 27 `mixia-core` API methods in [api.md](api.md) are proxied transparently when core is `ready`. Daemon control methods remain available even when core is `starting`, `restarting`, `stopped`, or `degraded`. Internal transport methods (`rpc.hello`, `rpc.cancel`, `server.drain`) are reserved for daemon↔core communication and return `DENIED` (`-32002`) if invoked by gateway clients.
+All `mixia-core` API methods in [api.md](api.md) (including `model.list` and `model.switch`) are proxied transparently when core is `ready`. Daemon control methods remain available even when core is `starting`, `restarting`, `stopped`, or `degraded`. Internal transport methods (`rpc.hello`, `rpc.cancel`, `server.drain`) are reserved for daemon↔core communication and return `DENIED` (`-32002`) if invoked by gateway clients.
 
 | Method | Parameters | Result |
 |---|---|---|

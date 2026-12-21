@@ -96,19 +96,22 @@ unset so workers inherit later model changes.
 - `workspace` selects the initial workspace. If the key is absent, the fallback
   is `default`. Initialization creates only the global workspace. The server creates
   the selected regular workspace at startup if needed.
-- `model` selects the default model on the [configured provider](#model-provider).
-  A worker or workspace can override the model on that same connection.
+- `model` selects the default model or `[models.<id>]` profile on startup.
+  Workers, workspaces, `kernel.start`, `session.resume` and live `model.switch`
+  can select any configured profile.
+- `reasoning_effort` sets the optional default thinking / reasoning effort
+  (`"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, or `"xhigh"`).
 - `persist = false` keeps new histories in memory and disables session checkpoints. Workspaces remain on disk.
 - `limits` accepts the [core limit names](../packages/core/mixia-core/contracts/agent.ts).
   `workers` caps the shared worker pool. Dedicated kernel processes count against
   inference limits during turns but use no worker slots. Idle worker processes
   retire after `workerIdleMs` milliseconds or sooner on contention. `agentMs`
-  bounds one CLI agent decision including startup, in milliseconds. These three
+  bounds one agent decision including startup, in milliseconds. These three
   settings require positive integers. Live resizing does not modify TOML.
   Optional `tokens` and `cost` cap reported usage across a kernel tree. Set
   both [provider prices](#model-provider) to track cost.
-- `generation` passes numeric `temperature`, `top_p`, `max_output_tokens` or
-  `max_completion_tokens` to the provider. Only set fields your provider supports.
+- `generation` passes `temperature`, `top_p`, `max_output_tokens`,
+  `max_completion_tokens` or `reasoning_effort` to the provider. Only set fields your provider supports.
 
 Root `SOUL.md` supplies kernel instructions. Root `memory.md` supplies shared
 kernel context across workspaces. Both go to the configured kernel model.
@@ -118,7 +121,7 @@ Workers receive their own instructions and explicitly selected context.
 
 The daemon and headless CLI both read `$DATA_DIR/config.toml` on startup.
 Edit the existing top-level `model` and `[provider]` table in place. Choose one
-adapter and use a key issued for that endpoint.
+adapter (`openai-responses` or `openai-completions`) and use a key issued for that endpoint.
 
 For OpenAI Responses, replace the placeholder with your key.
 
@@ -130,32 +133,72 @@ adapter = "openai-responses"
 api_key = "your-openai-key"
 ```
 
-For a Chat Completions service, use the full request URL. This example assumes
-a local server that accepts requests without a key.
+For an OpenAI Completions service (including OpenAI-compatible gateways and local servers),
+use the full request URL. This example assumes a local server that accepts requests without a key.
 
 ```toml
 model = "your-local-model"
 
 [provider]
-adapter = "chat-completions"
+adapter = "openai-completions"
 endpoint = "http://127.0.0.1:8080/v1/chat/completions"
 ```
 
-- The adapter determines the request format. Either adapter accepts an HTTP(S)
-  `endpoint`. Omitting it selects the corresponding OpenAI API.
-- Mixia sends `api_key` as a bearer token. Remove the previous key before changing
-  services. Omit the field for a keyless endpoint. Startup and heartbeat work without a key.
-- For cost tracking, set both `input` and `output` under `[provider.prices]`
-  to nonnegative amounts per million tokens. These rates apply to all models on the connection.
-- Keep the file private. On POSIX, a file containing a key must be owner-only
-  (`chmod 600 "$DATA_DIR/config.toml"`). Keep keys out of prompts and workspaces.
+### Multi-model profiles and reasoning effort
+
+Define `[models.<id>]` tables in `$DATA_DIR/config.toml` to register multiple models
+with independent context windows, reasoning effort defaults, or even separate provider
+adapters, endpoints, API keys and pricing. Omitted transport fields inherit from `[provider]`:
+
+```toml
+model = "pro"
+
+[provider]
+adapter = "openai-completions"
+endpoint = "https://openrouter.ai/api/v1/chat/completions"
+api_key = "your-api-key"
+
+[models.pro]
+model = "deepseek/deepseek-pro"
+context_window = 131072
+reserve_tokens = 8192
+reasoning_effort = "high"
+
+[models.flash]
+model = "deepseek/deepseek-flash"
+context_window = 16384
+reserve_tokens = 2048
+reasoning_effort = "low"
+```
+
+| Field under `[models.<id>]` | Purpose |
+|---|---|
+| `model` | Wire model identifier sent to the provider (defaults to `<id>`) |
+| `adapter` | Optional override (`"openai-responses"` or `"openai-completions"`); inherits `[provider].adapter` |
+| `endpoint` | Optional full HTTP(S) request URL override; inherits `[provider].endpoint` |
+| `api_key` | Optional bearer token override; inherits `[provider].api_key` |
+| `prices` | Optional `{ input, output }` rates per million tokens; inherits `[provider].prices` |
+| `context_window` | Per-model token context window overriding `[context].window` |
+| `reserve_tokens` | Output token reserve for this model (`< context_window`; requires `context_window` or `[context].window`) |
+| `reasoning_effort` | Default effort (`"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`) |
+| `[models.<id>.generation]` | Optional per-model `temperature`, `top_p`, `max_output_tokens`, `max_completion_tokens`, `reasoning_effort` |
+
+- The adapter determines the wire format: `openai-responses` sends `reasoning: { effort }`
+  and `openai-completions` sends `reasoning_effort`. Either adapter accepts an HTTP(S)
+  `endpoint` (omitting it selects the corresponding OpenAI API).
+- Mixia sends `api_key` as a bearer token. Omit `api_key` for keyless endpoints.
+  Startup and heartbeat work without a key.
+- Keep `config.toml` private. On POSIX, if `[provider].api_key` or any `[models.<id>].api_key`
+  is set, the file must be owner-only (`chmod 600 "$DATA_DIR/config.toml"`). Keep keys out
+  of prompts, workspaces and `model.list` (which exposes only non-sensitive profile metadata).
+- Switch models or reasoning effort at runtime via [`model.switch`](api.md#methods). When
+  switching an active task to a different model, Mixia compacts the conversation against
+  the target model's `context_window` before applying the switch.
 
 **Upgrading an existing home**
 
-Move model settings and credentials from the environment or `daemon/secrets.env`
-into the root file. Mixia ignores those old sources and leaves existing files intact.
-Replace the old top-level `chat_endpoint` with `[provider]` settings as shown above.
-Restart the CLI or run `yarn daemon restart` (or `npm run daemon -- restart`).
+Rename any existing `adapter = "chat-completions"` to `adapter = "openai-completions"` in
+`$DATA_DIR/config.toml`, then restart the server (`docker compose restart` or `yarn daemon restart`).
 
 ## Context and retention
 
@@ -203,10 +246,11 @@ task records. The kernel can select the worker by its configured name or folder 
 |---|---|---|
 | `name` | Unique name used for delegation | Folder ID |
 | `description` | What the worker does and when to select it | Resolved name |
-| `model` | Model identifier on the configured provider | Global model |
+| `model` | Model profile ID or wire model identifier | Global model |
+| `reasoning_effort` | Default thinking effort (`none`..`xhigh`) for this worker | Inherit from model profile / global |
 | `skills` | Array of skill IDs to load | Empty array |
 | `supported_abilities` | Array of compatible abilities or pack names | `["*"]` |
-| `[generation]` | Numeric generation settings for this worker | Inherit each omitted key from global settings |
+| `[generation]` | Generation settings for this worker | Inherit each omitted key from model profile / global |
 
 Use ASCII letters, digits, underscores and hyphens for worker names and IDs.
 Start with a letter or digit. Matching is case-sensitive. The name `kernel` is
@@ -250,16 +294,19 @@ general tasks. Delegate changes to the root `config.toml` to `config-global`.
 The runtime checks the canonical worker ID and grants for each operation.
 
 - `config.global.read` returns the saved model, kernel skill IDs, generation
-  settings and revision. It omits provider connection details and host settings.
+  settings, optional `reasoning_effort` and revision. It omits provider connection
+  details, `[models]` credentials and host settings.
 - `config.global.update` requires both read and update grants. It checks the
   revision, validates the changes and writes the file atomically. Skill IDs
   replace the list. Generation fields merge into existing settings.
 
 The default kernel grants exclude these operations. A client can approve an
-explicit request or delegate `config.global` to authorize both. Changes take effect
-after restart. Environment and workspace overrides still apply. Saving serializes
-the TOML again, so formatting and inline comments can change. Provider endpoints,
-runtime limits, credentials and workspace selection remain host-controlled.
+explicit request or delegate `config.global` to authorize both. Saved changes take
+effect after restart (for immediate runtime switches without editing `config.toml`,
+use [`model.switch`](api.md#methods)). Workspace overrides still apply on kernel start.
+Saving serializes the TOML again, so formatting and inline comments can change.
+Provider endpoints, `[models]` transport settings, runtime limits, credentials and
+workspace selection remain host-controlled.
 
 ## Workspace settings
 

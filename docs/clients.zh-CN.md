@@ -60,15 +60,20 @@ import { createRuntime } from 'mixia-core'
 import { filesystem, verification } from 'mixia-fs'
 import { sharing } from 'mixia-share'
 import { loadConfiguration } from 'mixia-config'
-import { chatCompletions, openAI } from 'mixia-openai'
+import { openAIAdapters } from 'mixia-openai'
 
-const { model, provider } = await loadConfiguration('.mixia')
-const { adapter, api_key, ...options } = provider
-const connect = { 'openai-responses': openAI, 'chat-completions': chatCompletions }[adapter]
+const { model, models, providerBundle } = await loadConfiguration('.mixia')
+const routes = Object.fromEntries(
+    Object.entries(providerBundle.models).map(([id, entry]) => {
+        const { adapter, api_key, ...options } = entry.provider
+        return [id, openAIAdapters[adapter]({ ...options, apiKey: api_key })]
+    }),
+)
 const runtime = await createRuntime({
     directory: '.mixia/workspaces',
     model,
-    models: { [model]: connect({ ...options, apiKey: api_key }) },
+    modelProfiles: models,
+    models: routes,
     limits: { depth: 4, concurrency: 3, rounds: 40, tokens: 100_000 },
 })
 
@@ -90,6 +95,7 @@ const result = await runtime.wait(tid)
 console.log(result)
 ```
 
+- **运行时切换模型与思考强度**：通过 `runtime.listModels()` 查看可用模型，通过 `await runtime.switchModel({ tid, model, reasoning_effort })` 动态切换运行中任务的模型或思考强度（切换模型前会自动按目标上下文窗口压缩），或省略 `tid` 更新后续任务的默认模型。
 - **订阅实时事件**：在启动任务前遍历 `runtime.stream(signal)` 以接收 `RuntimeEvent`。
 - **交互式权限审批**：监听目标为 `user` 的 `ability_requested` 事件，调用 `runtime.requests()` 查看详情并用 `runtime.decide(requestId, approved)` 做出决定。
 - **注册自定义能力包**：为工具参数提供 Zod 4 `z.strictObject(...)` 定义，运行时会自动生成模型 JSON Schema 并在鉴权前完成严格参数校验。

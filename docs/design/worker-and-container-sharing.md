@@ -30,9 +30,12 @@ Direct manager (mixia-daemon + mixia-core, or standalone mixia-cli)
 - Dedicated kernel processes (`serveKernel` / `kernel.ts`) and reusable worker
   processes (`serveWorker` / `worker.ts`) each run their own agent loop, assemble
   prompts, run compaction and local `context-*` recall over their own conversation
-  state, and invoke model adapters directly. All non-context syscalls (`spawn`,
-  `wait`, `send`, `kill`, `call`, `call-batch`, `batch`, `ability-*`, `knowledge-*`,
-  `todo-*`, `view-*`) are validated and executed by the manager over private IPC.
+  state, handle live `model_switch` control pushes (compacting against the target
+  model's context window before updating active `model` and `generation` and syncing
+  `through`), and invoke the multi-model provider router directly. All non-context
+  syscalls (`spawn`, `wait`, `send`, `kill`, `call`, `call-batch`, `batch`,
+  `ability-*`, `knowledge-*`, `todo-*`, `view-*`) are validated and executed by the
+  manager over private IPC.
 - When an idle worker process receives an assignment, it replaces its conversation
   context, preset, model and ability permissions completely before running inference.
   When it completes, yields or cooperatively parks on a blocking syscall (`wait`,

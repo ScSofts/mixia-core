@@ -54,13 +54,13 @@ curl -fsS "$BASE_URL/healthz"
 
 ### 1. 配置模型服务
 
-编辑 `/var/lib/mixia/config.toml`，设置顶层 `model` 以及 `[provider]` 适配器（`openai-responses` 或 `chat-completions`）和 `api_key`，然后重启生效：
+编辑 `/var/lib/mixia/config.toml`，设置默认 `model`、`[provider]` 适配器（`openai-responses` 或 `openai-completions`）、`api_key` 以及可选的多模型配置 `[models.<id>]`（支持独立的 `context_window` 与 `reasoning_effort`），然后重启生效：
 
 ```bash
 docker compose restart
 ```
 
-详见[模型配置文档](docs/configuration.md#model-provider)。
+运行时可通过 `model.list` 查看已配置的模型列表，并随时通过 `model.switch` 动态切换运行中任务的模型或思考强度（切换不同模型前会自动按目标模型的上下文窗口执行压缩）。详见[模型与多模型配置文档](docs/configuration.md#model-provider)。
 
 ### 2. 通过 JSON-RPC 2.0 与 Mixia 交互
 
@@ -119,7 +119,7 @@ Mixia 采用 10 个严格 TypeScript 配置的 Yarn Classic 工作区组织（`p
 |---|---|---|
 | 核心层 | `mixia-core`、`mixia-config`、`mixia-history`、`mixia-rpc` | 智能体编排、系统调用、权限与文件锁、TOML 配置、历史流存储与 JSON-RPC 传输 |
 | 扩展包 | `mixia-fs`、`mixia-share`、`mixia-sandbox` | 工作区文件操作与校验、跨工作区传输以及加固的 Docker Bash/Python/Node.js 沙箱 |
-| 模型适配器 | `mixia-openai` | OpenAI Responses 与 Chat Completions 协议适配器 |
+| 模型适配器 | `mixia-openai` | OpenAI Responses（`openai-responses`）与 Completions（`openai-completions`）适配器，支持思考强度配置 |
 | 应用层 | `mixia-daemon`、`mixia-cli` | 后台守护进程（HTTP/WS 网关 + 进程池）与独立 stdio CLI |
 
 ### 常用脚本

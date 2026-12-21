@@ -27,6 +27,14 @@ fs
 share
 ├── copy
 └── move
+
+sandbox
+├── exec.{bash,python,node}
+├── write.{bash,python,node}
+└── network.{bash,python,node}
+
+config.global.{read,update}
+history.delete
 ```
 
 Each filesystem operation has `workspace` and `global` scopes. Granting a parent ability
@@ -167,10 +175,10 @@ Keep destination settings and require explicit review of both knowledge revision
 Reserve every changed destination path together before staging. Serialize merges
 with knowledge updates and advance the baseline only on success.
 
-Staging currently replaces the destination directory. Before supporting persistent
-mounts, drain active executions and invalidate mounts across replacement or change
-the merge strategy to preserve mounted directories. A future Git implementation
-must preserve these conflict, review and locking rules.
+Staging replaces the destination directory after invoking the `onWorkspaceReplace`
+execution hook, which drains and invalidates any warm sandbox containers and staging
+mounts bound to that workspace before the swap. A future Git implementation will
+preserve these conflict, review and locking rules.
 
 ### 7.6 Execution environments
 

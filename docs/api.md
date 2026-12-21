@@ -149,7 +149,9 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `worker.preset.list` | — | Effective worker presets with `id`, `name`, `description`, `model`, `skills` and `supported_abilities` |
 | `worker.pool.status` | — | Shared pool snapshot with `maximum`, `allocated` and `busy` counts |
 | `worker.pool.resize` | `maximum` (positive integer) | Set the runtime worker pool maximum and return the updated pool snapshot |
-| `kernel.start` | `prompt`, [`workspace_id`], [`abilities`] | New `tid` and `workspace_id` |
+| `model.list` | — | Current `default_model` and non-sensitive configured model profiles (`id`, `model`, `context_window`, `reserve_tokens`, `reasoning_effort`, `generation`) |
+| `model.switch` | `[tid]`, `[model]`, `[reasoning_effort]` | Switch the runtime default (when `tid` is omitted) or live-switch an active task's model and/or reasoning effort; compacts against the target model's context window before switching models |
+| `kernel.start` | `prompt`, [`workspace_id`], [`abilities`], [`model`], [`reasoning_effort`] | New `tid` and `workspace_id` |
 | `task.list` | [`kernel_tid`] | Tasks known to this process, optionally filtered by kernel |
 | `task.report` | `kernel_tid` | Current or checkpointed task tree, deliverables and totals |
 | `task.wait` | `tid` | Status and available deliverable or failure code when submitted or terminal |
@@ -161,7 +163,7 @@ workspace unless indicated. Each request selects its own target. Use the `tid` f
 | `permission.grant`, `permission.revoke` | `tid`, `abilities` | Change task authority |
 | `lock.list` | [`workspace_id`] | Active write locks across all workspaces or in one workspace |
 | `session.list` | — | Checkpoint IDs, workspaces, creation times and statuses |
-| `session.resume` | `tid`, `prompt`, [`abilities`] | Start a new kernel in the saved workspace using the prior kernel's context |
+| `session.resume` | `tid`, `prompt`, [`abilities`], [`model`], [`reasoning_effort`] | Start a new kernel in the saved workspace using the prior kernel's context |
 | `workspace.list` | — | Regular workspace IDs |
 | `workspace.create` | `workspace_id` | Create an isolated workspace |
 | `workspace.knowledge.read` | [`workspace_id`] | Shared `WORKSPACE.md` content and revision |
@@ -205,6 +207,19 @@ the latest exchange may require more space. The response includes estimated
 `before_tokens`, `after_tokens`, `compressed_records` and `created_summaries`.
 Compaction keeps the original records. Clients cannot read conversation content
 through the API.
+
+`model.list` returns the active `default_model` and non-sensitive model profiles
+(never including `api_key` or endpoint URLs). `model.switch` requires at least one
+of `model` or `reasoning_effort` (`"none"`, `"minimal"`, `"low"`, `"medium"`,
+`"high"`, `"xhigh"`). When `tid` is omitted, it updates the runtime default for
+future tasks until restart (`compacted: false`). When `tid` targets a non-terminal
+task, switching to a different model automatically compacts the task's live
+conversation against the target model's context window **before** applying the
+switch (`compacted: true` with `compaction` counts); if instructions and mandatory
+messages exceed the target window, the call rejects with `LIMIT` (`-32006`) and
+leaves the task running on its previous model. Effort-only switches (`model`
+unchanged or omitted) update `reasoning_effort` immediately without compaction
+(`compacted: false`). Both take effect on the task's next inference turn.
 
 Deletion returns `BUSY` (`-32004`) while any task is active. It also removes the in-memory
 task tree. It leaves workspace files and independent sessions intact, including

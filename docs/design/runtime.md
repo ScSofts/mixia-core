@@ -79,10 +79,20 @@ workspace_forked   workspace_merged   workspace_conflict
 
 ### Model
 
-Each inference request receives messages, available tool definitions, generation
-configuration, and a cancellation signal. The model returns an assistant response
-and structured tool-call intentions. The runtime controls execution, permissions,
-scheduling, and subsequent inference. Isolate provider SDK types inside adapters.
+Each inference request receives the resolved model ID, messages, available tool
+definitions, layered generation configuration (including optional `reasoning_effort`
+from `"none"` through `"xhigh"`), and a cancellation signal. The model returns an
+assistant response and structured tool-call intentions. The runtime controls execution,
+permissions, scheduling, and subsequent inference while isolating provider wire formats
+inside adapters (`openai-responses` sends `reasoning: { effort }`; `openai-completions`
+sends `reasoning_effort`).
+
+Hosts may configure multiple named profiles under `[models.<id>]` with independent
+wire model IDs, provider connections, `context_window` / `reserve_tokens` budgets, and
+`reasoning_effort` defaults. Clients inspect non-sensitive profiles via `model.list`
+and switch either the runtime default or an active running task via `model.switch`,
+which automatically compacts the task's conversation against the target model's context
+window before applying a model change.
 
 ### Skill
 

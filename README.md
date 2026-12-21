@@ -54,13 +54,13 @@ See [Running in Docker](docs/daemon.md#running-in-docker-mixia-runtime) for full
 
 ### 1. Connect your model provider
 
-Edit `/var/lib/mixia/config.toml` to set your top-level `model` and `[provider]` adapter (`openai-responses` or `chat-completions`) with your `api_key`, then restart:
+Edit `/var/lib/mixia/config.toml` to set your default `model`, `[provider]` adapter (`openai-responses` or `openai-completions`), `api_key`, and optional `[models.<id>]` profiles (with per-model `context_window` and `reasoning_effort`), then restart:
 
 ```bash
 docker compose restart
 ```
 
-See [Model provider configuration](docs/configuration.md#model-provider).
+You can inspect configured profiles with `model.list` and switch models or thinking effort live during a running task with `model.switch` (automatically compacting context to fit the target model's window before switching). See [Model provider & multi-model configuration](docs/configuration.md#model-provider).
 
 ### 2. Talk to Mixia over JSON-RPC 2.0
 
@@ -119,7 +119,7 @@ Mixia is organized into 10 strict TypeScript Yarn Classic workspaces (`packages/
 |---|---|---|
 | Core | `mixia-core`, `mixia-config`, `mixia-history`, `mixia-rpc` | Agent orchestration, syscalls, permissions, TOML settings, history storage, and JSON-RPC framing |
 | Packs | `mixia-fs`, `mixia-share`, `mixia-sandbox` | Workspace files & locks, asset verification, cross-workspace transfers, and hardened Docker Bash/Python/Node.js sandboxes |
-| Providers | `mixia-openai` | OpenAI Responses and Chat Completions model adapters |
+| Providers | `mixia-openai` | OpenAI Responses (`openai-responses`) and Completions (`openai-completions`) adapters with reasoning effort |
 | Apps | `mixia-daemon`, `mixia-cli` | Background agent daemon (HTTP/WS gateway + process pool) and standalone stdio CLI |
 
 ### Common scripts
