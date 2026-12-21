@@ -2,8 +2,6 @@ import { check, runtimeError, uuid } from '../common.js'
 import type { Args, Delivery, Limits } from '../contracts.js'
 import type { Publish } from '../event/stream.js'
 import type { ActionRunner, createDispatcher } from '../runtime/dispatch.js'
-import type { CompactOptions, CompactResult } from '../schema/context.js'
-import type { BatchContextSyscall } from '../syscall/names.js'
 import type { createTaskCalls } from '../syscall/tasks.js'
 import type { Registry, State } from '../task/registry.js'
 import type { ManagedAgentProcess } from './child.js'
@@ -12,6 +10,7 @@ import {
     applyDelta,
     assertKernelBudget,
     completeDetachedSyscall,
+    createSessionControls,
     drainActiveSyscall,
     drainMailbox,
     failedSyscallOutcome,
@@ -20,7 +19,6 @@ import {
     replyAccept,
     replySubmit,
     replyTurnEnd,
-    sendChildContextRequest,
     sendSyscallResult,
     sendTurnReady,
     settleCompactResult,
@@ -265,17 +263,7 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
         }
     }
 
-    /** Request manual context compaction inside the child's live conversation state. */
-    const runCompact = (options: CompactOptions) =>
-        sendChildContextRequest<CompactResult>(compactWaiters, (req) =>
-            proc.send({ type: 'compact', assignment, req, options }),
-        )
-
-    /** Execute a batch context syscall inside the child's live conversation state. */
-    const runContextOp = (name: BatchContextSyscall, args: Record<string, unknown>) =>
-        sendChildContextRequest<unknown>(compactWaiters, (req) =>
-            proc.send({ type: 'context_op', assignment, req, name, args }),
-        )
+    const controls = createSessionControls(proc, assignment, compactWaiters)
 
     /** Push updated ability permissions to the running child immediately after grant/revoke. */
     function pushAuthority() {
@@ -291,7 +279,7 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
     )
     proc.send(ctx.buildAssign(s, assignment, drainMailbox(ctx.publish, s)))
 
-    return { assignment, finished, requestPark, pushAuthority, runCompact, runContextOp }
+    return { assignment, finished, requestPark, pushAuthority, ...controls }
 }
 
 /** Handle to one active task session executing inside a kernel or worker process. */

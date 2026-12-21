@@ -6,7 +6,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { createProviderModel, createServer, providerAdapters } from 'mixia-cli'
-import { chatCompletions } from 'mixia-openai'
+import { openAICompletions } from 'mixia-openai'
 import { parse, stringify } from 'smol-toml'
 import { globalSettings, hostDefaults, loadConfiguration, PROVIDER_ADAPTERS } from 'mixia-config'
 import {
@@ -121,11 +121,11 @@ test('global agent edits preserve the private provider without exposing it', asy
     assert.deepEqual((await loadConfiguration(path)).provider, provider)
 })
 
-for (const adapter of ['openai-responses', 'chat-completions']) {
+for (const adapter of ['openai-responses', 'openai-completions']) {
     test(`agent uses the configured ${adapter} protocol independently of endpoint and environment`, async (t) => {
         const path = temporaryDirectory(t)
         await initializeData(path)
-        const chat = adapter === 'chat-completions'
+        const chat = adapter === 'openai-completions'
         const requests = []
         const server = httpServer(async (req, res) => {
             let body = ''
@@ -188,8 +188,8 @@ test('initialization preserves worker overrides and rejects invalid settings', a
     await assert.rejects(() => loadConfiguration(path), { code: 'CONFIG' })
 })
 
-test('chat-completions adapter decodes multiple tool_calls returned in one model turn', async () => {
-    const model = chatCompletions({
+test('openai-completions adapter decodes multiple tool_calls returned in one model turn', async () => {
+    const model = openAICompletions({
         endpoint: 'http://127.0.0.1/mock',
         /** Return two tool calls in one Chat Completions message to verify multi-call merging. */
         fetch: async (_url, init) => {

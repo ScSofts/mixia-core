@@ -168,12 +168,12 @@ async function runInferenceTurn(
     const raw = await model({ ...input, signal })
     signal.throwIfAborted()
     const response = validate(responseSchema, raw, 'model response', 'PROVIDER')
-    const { message, calls } = modelMessage(active.task.tid, active.model, response)
+    const { message, calls } = modelMessage(active.task.tid, input.model, response)
     active.conversation.append(message)
     channel.log('debug', active.role, 'Completed inference turn', {
         data: {
             round: active.task.rounds,
-            model: active.model,
+            model: input.model,
             duration_ms: Date.now() - startedAt,
             call_count: calls.length,
             tokens: response.usage?.tokens ?? 0,

@@ -13,8 +13,9 @@ import type { Access } from '../ability/access.js'
 import type { Storage } from '../workspace/store.js'
 import type { AssignMessage, AuthoritySnapshot } from '../process/protocol.js'
 import type { InitTemplate } from '../process/pool.js'
+import { createModelCatalog } from './model-catalog.js'
 import type { Settings } from './options.js'
-import type { Hooks } from './engine.js'
+import type { Hooks, SpawnOverrides } from './engine.js'
 
 /** Resolve assignments and model inputs using the configured workers and catalog. */
 export function createAgents(
@@ -26,7 +27,6 @@ export function createAgents(
     const { model } = options
     const viewPolicy = resolveViewPolicy(options.context)
     const { get: worker, workers } = createWorkerRegistry(model, options.workers)
-
     const skills = new Map((options.skills ?? []).map((s) => [s.id, s]))
 
     const kernel: WorkerPreset = {
@@ -44,6 +44,13 @@ export function createAgents(
             .join('\n\n'),
     }
 
+    /** Resolve the worker preset or root kernel descriptor for a task state. */
+    const presetOf = (s: State) => (s.task.parent_tid ? worker(s.task.preset) : kernel)
+
+    const models = createModelCatalog(options, presetOf, (nextModel) => {
+        kernel.model = nextModel
+    })
+
     /** Reject delegated leaves outside the worker's supported prefixes. */
     function compatible(id: string, abilities: string[]) {
         const supported = worker(id).supported_abilities
@@ -54,10 +61,30 @@ export function createAgents(
         )
     }
 
+    /** Resolve the target model for a new kernel or worker task, honoring explicit and workspace overrides. */
+    async function resolveTaskModel(
+        workspace: string,
+        preset: WorkerPreset,
+        parent?: State,
+        overrides?: SpawnOverrides,
+    ) {
+        if (overrides?.model) {
+            models.assertKnownModel(overrides.model)
+            return overrides.model
+        }
+        if (parent) {
+            return preset.model === model ? models.currentDefault() : preset.model
+        }
+        const workspaceOverride = await storage.locks.reading(workspace, () =>
+            options.workspaceModel?.(workspace),
+        )
+        return workspaceOverride && workspaceOverride !== model ? workspaceOverride : models.currentDefault()
+    }
+
     /** Resolve a preset and its grants before constructing private assignment messages. */
     const prepare =
         (access: Access): Hooks['prepare'] =>
-        async (input, workspace, parent) => {
+        async (input, workspace, parent, overrides) => {
             check(workspace !== 'global' && storage.list().includes(workspace), 'Expected regular workspace')
             const preset = parent ? worker(input.preset) : kernel
             const abilities = parent
@@ -72,18 +99,21 @@ export function createAgents(
                     parent ? { type: 'agent', tid: parent.task.tid } : { type: 'user' },
                 ),
             )
-            const selected = parent
-                ? preset.model
-                : await storage.locks.reading(
-                      workspace,
-                      async () => (await options.workspaceModel?.(workspace)) ?? preset.model,
-                  )
-            return { input: assignment, workspace, model: selected, history }
+            const selected = await resolveTaskModel(workspace, preset, parent, overrides)
+            const generation =
+                overrides?.reasoning_effort !== undefined
+                    ? {
+                          ...models.profileGeneration(selected),
+                          ...preset.generation,
+                          reasoning_effort: overrides.reasoning_effort,
+                      }
+                    : undefined
+            return { input: assignment, workspace, model: selected, history, generation }
         }
 
     /** Rebuild authority and instructions before selecting the conversation view. */
-    function assemble(s: State, request?: CompactOptions) {
-        const preset = s.task.parent_tid ? worker(s.task.preset) : kernel
+    function assemble(s: State, request?: CompactOptions, targetModel?: string) {
+        const preset = presetOf(s)
         const tools = [...taskSyscalls, ...(s.task.parent_tid ? [] : kernelSyscalls)]
         const header = instructions(
             s,
@@ -98,13 +128,23 @@ export function createAgents(
         if (pending.length) {
             header.push(systemMessage(JSON.stringify({ pending_permissions: pending.map((p) => p.id) })))
         }
-        const view = compact(s, budget(options, s.model, header, tools), options.context, request)
-        return { header, view, tools, generation: { ...options.generation, ...preset.generation } }
+        const view = compact(
+            s,
+            budget(options, targetModel ?? s.model, header, tools),
+            options.context,
+            request,
+        )
+        return { header, view, tools, generation: models.effectiveGeneration(s) }
     }
 
     /** Validate the target and return counts without starting a new inference. */
     function manual(s: State, request: CompactOptions = {}) {
         return assemble(s, validate(compactOptionsSchema, request, 'compact options')).view.result
+    }
+
+    /** Compact a task's history against a target model's context window before switching models. */
+    function compactForModel(s: State, targetModel: string) {
+        return assemble(s, {}, targetModel).view.result
     }
 
     /** Record instruction changes and consume recalled payloads for the next request. */
@@ -119,6 +159,7 @@ export function createAgents(
     function initTemplate(): InitTemplate {
         return {
             ...(options.context ? { context: options.context } : {}),
+            ...(options.modelProfiles ? { modelProfiles: structuredClone(options.modelProfiles) } : {}),
             contextChars: options.limits.contextChars,
             workers: workers.map((entry) => ({
                 ...entry,
@@ -135,7 +176,7 @@ export function createAgents(
 
     /** Build the current live authority, visible tools, todos and pending approvals for one task. */
     function authority(s: State): AuthoritySnapshot {
-        const preset = s.task.parent_tid ? worker(s.task.preset) : kernel
+        const preset = presetOf(s)
         return {
             abilities: [...s.task.abilities],
             ability_tools: catalog.visible(s.task.abilities, preset.id),
@@ -148,7 +189,7 @@ export function createAgents(
 
     /** Build the complete task assignment payload that seeds a kernel or replaces a worker's context. */
     function assignMessage(s: State, assignment: string, mailbox: Delivery[]): AssignMessage {
-        const preset = s.task.parent_tid ? worker(s.task.preset) : kernel
+        const preset = presetOf(s)
         const role = s.task.parent_tid ? 'worker' : 'kernel'
         const tools = [...taskSyscalls, ...(s.task.parent_tid ? [] : kernelSyscalls)]
         return {
@@ -164,7 +205,7 @@ export function createAgents(
                 rounds: s.task.rounds,
             },
             model: s.model,
-            generation: { ...options.generation, ...preset.generation },
+            generation: models.effectiveGeneration(s),
             preset: {
                 ...structuredClone(preset),
                 skills: [...preset.skills],
@@ -185,12 +226,17 @@ export function createAgents(
 
     return {
         manual,
+        compactForModel,
         prepare,
         compatible,
         infer,
         initTemplate,
         authority,
         assignMessage,
+        assertKnownModel: models.assertKnownModel,
+        nextTaskGeneration: models.nextTaskGeneration,
+        listModels: models.listModels,
+        updateDefault: models.updateDefault,
         /** Return a detached catalog of available worker profiles. */
         listWorkers: () => structuredClone(workers),
     }

@@ -1,6 +1,7 @@
 import { check } from '../common.js'
 import type {
     AgentRole,
+    Args,
     ExecutionLifecycleHooks,
     Limits,
     LogSink,
@@ -271,6 +272,9 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
         /** Execute a batch context syscall inside an active child process when present. */
         contextOpLive: (tid: string, name: BatchContextSyscall, args: Record<string, unknown>) =>
             sessions.get(tid)?.runContextOp(name, args),
+        /** Switch model or reasoning effort inside an active child process when present. */
+        switchModelLive: (tid: string, model: string, generation: Args, compact: boolean) =>
+            sessions.get(tid)?.runModelSwitch(model, generation, compact),
     }
 }
 

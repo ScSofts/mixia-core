@@ -24,7 +24,8 @@ import { createEvents } from '../event/stream.js'
 import { createCatalog } from '../ability/catalog.js'
 import { createAccess } from '../ability/access.js'
 import { isNonParkableCall } from '../ability/execute.js'
-import { createEngine } from './engine.js'
+import { createEngine, type SpawnOverrides } from './engine.js'
+import { createModelSwitcher } from './model-switch.js'
 import { createSessions } from './sessions.js'
 import { createArchive } from './archive.js'
 import { createAgents } from './assignment.js'
@@ -55,8 +56,21 @@ export async function createRuntime(input: Options) {
     const reg = createRegistry(limits, (event) => publish(event), archive, viewPolicy.max_store_bytes)
     const { tree, session, publish, checkpoint } = createSessions(reg, archive, events.publish)
     catalog.register(maintenance())
-    const { prepare, infer, compatible, listWorkers, manual, initTemplate, authority, assignMessage } =
-        createAgents(options, catalog, storage, () => access.requests())
+    const {
+        prepare,
+        infer,
+        compatible,
+        listWorkers,
+        listModels,
+        manual,
+        compactForModel,
+        assertKnownModel,
+        nextTaskGeneration,
+        updateDefault,
+        initTemplate,
+        authority,
+        assignMessage,
+    } = createAgents(options, catalog, storage, () => access.requests())
 
     /** Forget an inactive kernel family after persistent deletion succeeds. */
     function removeHistory(id: string) {
@@ -130,6 +144,7 @@ export async function createRuntime(input: Options) {
         history: readonly (Turn | Message)[] = [],
         through = 0,
         views: readonly ViewRecord[] = [],
+        overrides?: SpawnOverrides,
     ) {
         const prior = restoreTurns(validate(z.union([turnSchema, messageSchema]).array(), history, 'history'))
         const priorViews = validate(viewRecordSchema.array(), views, 'views')
@@ -140,13 +155,26 @@ export async function createRuntime(input: Options) {
             prior,
             validate(z.int().min(0).max(prior.length), through, 'history boundary'),
             priorViews,
+            overrides,
         )
         return state.task.tid
     }
 
+    const switchModel = createModelSwitcher({
+        reg,
+        checkpoint,
+        assertKnownModel,
+        nextTaskGeneration,
+        compactForModel,
+        updateDefault,
+        switchModelLive: engine.switchModelLive,
+    })
+
     return {
         start,
         close: engine.close,
+        listModels,
+        switchModel,
         /** Recompute a live task's context and persist an updated kernel boundary. */
         compact: (tid: string, input?: CompactOptions) => {
             const state = reg.get(tid)

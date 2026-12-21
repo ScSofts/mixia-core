@@ -1,8 +1,10 @@
 import { check, runtimeError, uuid } from '../common.js'
-import type { Delivery, Limits } from '../contracts.js'
+import type { Args, Delivery, Limits } from '../contracts.js'
 import type { Publish } from '../event/stream.js'
 import { failure, recordError, recordResult } from '../runtime/feedback.js'
 import type { createDispatcher } from '../runtime/dispatch.js'
+import type { CompactOptions, CompactResult } from '../schema/context.js'
+import type { BatchContextSyscall } from '../syscall/names.js'
 import type { createTaskCalls } from '../syscall/tasks.js'
 import { terminal, type Registry, type State } from '../task/registry.js'
 import { usage } from '../task/state.js'
@@ -268,4 +270,29 @@ export function sendChildContextRequest<T>(
         })
         sendRequest(req)
     })
+}
+
+/** Build correlated manager-to-child control requests for compaction, context ops and model switches. */
+export function createSessionControls(
+    proc: ManagedAgentProcess,
+    assignment: string,
+    waiters: Map<string, PendingCompact>,
+) {
+    return {
+        /** Request manual context compaction inside the child's live conversation state. */
+        runCompact: (options: CompactOptions) =>
+            sendChildContextRequest<CompactResult>(waiters, (req) =>
+                proc.send({ type: 'compact', assignment, req, options }),
+            ),
+        /** Execute a batch context syscall inside the child's live conversation state. */
+        runContextOp: (name: BatchContextSyscall, args: Record<string, unknown>) =>
+            sendChildContextRequest<unknown>(waiters, (req) =>
+                proc.send({ type: 'context_op', assignment, req, name, args }),
+            ),
+        /** Switch a running child's model or effort, compacting first when the model changes. */
+        runModelSwitch: (model: string, generation: Args, compact: boolean) =>
+            sendChildContextRequest<{ compacted: boolean; compaction?: CompactResult }>(waiters, (req) =>
+                proc.send({ type: 'model_switch', assignment, req, model, generation, compact }),
+            ),
+    }
 }

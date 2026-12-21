@@ -66,13 +66,22 @@ export function readReply(input: unknown, chat: boolean) {
     return { fns, text, usage: data.usage }
 }
 
+/** Resolve a returned function name via the wire map or an exact declared logical tool name. */
+function resolveLogicalName(rawName: string, names: ReadonlyMap<string, string>): string | undefined {
+    const mapped = names.get(rawName)
+    if (mapped) {
+        return mapped
+    }
+    return [...names.values()].find((logical) => logical === rawName)
+}
+
 /** Decode one wire function call after verifying it against the active tool map. */
 function decodeWireCall(
     fn: { name: string; arguments: string },
     names: ReadonlyMap<string, string>,
 ): Response {
-    const logical = names.get(fn.name)
-    check(logical, 'Unrecognized provider function', 'PROVIDER')
+    const logical = resolveLogicalName(fn.name, names)
+    check(logical, 'Unrecognized provider function: ' + fn.name, 'PROVIDER')
     return decode(logical, fn.arguments)
 }
 

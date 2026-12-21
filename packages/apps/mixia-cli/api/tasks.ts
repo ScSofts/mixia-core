@@ -4,8 +4,12 @@ import {
     compactOptionsSchema,
     compactResultSchema,
     identifier,
+    modelProfileSchema,
+    modelSwitchOptionsSchema,
+    modelSwitchResultSchema,
     nonempty,
     offsetSchema,
+    reasoningEffortSchema,
     stringsSchema,
     taskStatusSchema,
     taskMetadataSchema,
@@ -19,8 +23,14 @@ const defaults = ['read', 'write', 'create', 'copy', 'move', 'list', 'stat', 're
     (op) => 'fs.' + op + '.workspace',
 )
 
-const startParams = workspace.partial().extend({ prompt: nonempty, abilities: stringsSchema.optional() })
+const startParams = workspace.partial().extend({
+    prompt: nonempty,
+    abilities: stringsSchema.optional(),
+    model: nonempty.optional(),
+    reasoning_effort: reasoningEffortSchema.optional(),
+})
 const startResult = workspace.extend(task.shape)
+const modelListResult = z.strictObject({ default_model: nonempty, models: modelProfileSchema.array() })
 const taskResult = taskMetadataSchema.pick({ tid: true, status: true, deliverable: true, error_code: true })
 const reportResult = kernel.extend({
     workspace_id: workspaceId,
@@ -76,6 +86,14 @@ export function taskMethods(runtime: Runtime, initial: string) {
             saved?.history,
             saved?.through,
             saved?.views,
+            params.model !== undefined || params.reasoning_effort !== undefined
+                ? {
+                      ...(params.model !== undefined ? { model: params.model } : {}),
+                      ...(params.reasoning_effort !== undefined
+                          ? { reasoning_effort: params.reasoning_effort }
+                          : {}),
+                  }
+                : undefined,
         )
         if (closing || draining) {
             await runtime.cancel(tid)
@@ -101,6 +119,10 @@ export function taskMethods(runtime: Runtime, initial: string) {
     const methods = {
         'context.compact': method(task.extend(compactOptionsSchema.shape), compactResultSchema, (p) =>
             runtime.compact(p.tid, { target_tokens: p.target_tokens }),
+        ),
+        'model.list': method(empty, modelListResult, runtime.listModels),
+        'model.switch': method(modelSwitchOptionsSchema, modelSwitchResultSchema, (p) =>
+            runtime.switchModel(p),
         ),
         'history.delete': method(kernel, ack, (p) => runtime.removeHistory(p.kernel_tid)),
         'worker.preset.list': method(empty, worker.array(), runtime.listWorkers),

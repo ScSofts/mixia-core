@@ -1,4 +1,5 @@
 import { contextSchema, type ContextOptions } from '../schema/context.js'
+import { modelProfileSchema, type ModelProfile } from '../schema/model.js'
 import { z } from 'zod'
 import {
     argsSchema,
@@ -39,6 +40,7 @@ export interface Options {
     executor?: Executor
     model?: string
     models?: Record<string, Model>
+    modelProfiles?: Record<string, ModelProfile>
     provider?: Model
     kernel?: { instructions?: string; memory?: string; skills?: readonly string[] }
     workspaceModel?: (workspace: string) => string | Promise<string>
@@ -79,6 +81,7 @@ const runtimeOptions = z.object({
     executor: callable<Executor>().optional(),
     model: nonempty.optional(),
     models: z.record(nonempty, callable<Model>()).optional(),
+    modelProfiles: z.record(nonempty, modelProfileSchema).optional(),
     provider: callable<Model>().optional(),
     kernel: z
         .strictObject({
@@ -118,8 +121,10 @@ export function createExecutor(options: Settings): Executor {
 
     /** Forward only model-facing fields to the selected provider. */
     return ({ messages, tools, signal, generation, model }) => {
-        const provider = models.get(model) ?? options.provider
+        const profile = options.modelProfiles?.[model]
+        const wireModel = profile?.model ?? model
+        const provider = models.get(model) ?? models.get(wireModel) ?? options.provider
         check(provider, 'Missing provider for ' + model)
-        return provider({ messages, tools, signal, generation, model })
+        return provider({ messages, tools, signal, generation, model: wireModel })
     }
 }

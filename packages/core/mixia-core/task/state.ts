@@ -2,7 +2,7 @@ import type { Conversation } from '../context/history.js'
 import type { ViewStore } from '../context/view/store.js'
 import { TERMINAL_TASK_STATUSES } from '../schema/task.js'
 import { notifyAll } from '../shared/values.js'
-import type { Task, Delivery, TaskStatus, ExecutionContext } from '../contracts.js'
+import type { Task, Delivery, TaskStatus, ExecutionContext, Args } from '../contracts.js'
 
 /**
  * Holds the private mutable execution state of one task.
@@ -13,6 +13,7 @@ import type { Task, Delivery, TaskStatus, ExecutionContext } from '../contracts.
 export interface State {
     task: Task
     model: string
+    generation?: Args
     controller: AbortController
     children: Set<string>
     inbox: Delivery[]

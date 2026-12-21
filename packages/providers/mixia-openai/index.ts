@@ -13,13 +13,13 @@ export function openAI(options: ProviderOptions = {}): Model {
     return adapter(options, false)
 }
 
-/** Build a Chat Completions provider using only the supplied credentials. */
-export function chatCompletions(options: ProviderOptions): Model {
+/** Build an OpenAI Completions provider using only the supplied credentials. */
+export function openAICompletions(options: ProviderOptions): Model {
     return adapter(options, true)
 }
 
 /** Map OpenAI-compatible adapter IDs to their corresponding model factory functions. */
 export const openAIAdapters = {
     'openai-responses': openAI,
-    'chat-completions': chatCompletions,
+    'openai-completions': openAICompletions,
 } as const

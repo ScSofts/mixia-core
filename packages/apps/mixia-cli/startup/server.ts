@@ -33,7 +33,7 @@ export async function createServer(config: Configuration, options: ServerOptions
     const agents = processAgents({
         kernel: options.kernel ?? kernelEntry,
         worker: options.worker ?? workerEntry,
-        settings: config.provider,
+        settings: config.providerBundle,
         deadlineMs: config.limits.agentMs ?? defaults.agentMs,
     })
     const runtime = await createRuntime({
@@ -42,6 +42,7 @@ export async function createServer(config: Configuration, options: ServerOptions
         context: config.context,
         historyDirectory: config.paths.history,
         model: config.model,
+        modelProfiles: config.models,
         processAgents: agents,
         kernel: config.kernel,
         workspaceModel: config.workspaceModel,
