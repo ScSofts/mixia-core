@@ -174,7 +174,7 @@ must preserve these conflict, review and locking rules.
 
 ### 7.6 Execution environments
 
-When enabled in `daemon.toml`, `mixia-sandbox` associates one hardened Docker
+`mixia-sandbox` is always active in `mixia-daemon` and associates one hardened Docker
 container with each occupied worker slot (`worker:<slot>`) and one strictly
 read-only workspace container with each active kernel (`kernel:<tid>`). On POSIX
 hosts with `/var/run/docker.sock`, `transport = "auto"` uses the direct Docker

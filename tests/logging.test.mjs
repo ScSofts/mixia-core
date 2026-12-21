@@ -13,7 +13,7 @@ import {
     readLogEntries,
 } from 'mixia-daemon'
 import { parseDaemonOptions } from '../packages/apps/mixia-daemon/dist/startup/arguments.js'
-import { temporaryDirectory } from './fixture.mjs'
+import { noopDockerClient, temporaryDirectory } from './fixture.mjs'
 
 const { fetch } = globalThis
 const kernelFixture = new URL('./fixtures/kernel.mjs', import.meta.url)
@@ -106,6 +106,7 @@ test('daemon stores daemon, kernel and worker logs by category and serves daemon
         port: 0,
         kernelEntry: kernelFixture,
         workerEntry: workerFixture,
+        dockerClient: noopDockerClient(),
     })
     const bound = await daemon.start()
     t.after(() => daemon.close(2_000))

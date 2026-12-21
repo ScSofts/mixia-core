@@ -85,18 +85,19 @@ test('initializeHome writes [sandbox] defaults, preserves edits and daemon recon
     const dir = temporaryDirectory(t)
     const home = await initializeHome(dir, { port: 0 })
     const initial = await loadDaemonConfig(dir)
-    assert.equal(initial.sandbox.enabled, false)
+    assert.equal(initial.sandbox.transport, 'auto')
+    assert.equal(initial.sandbox.mount_mode, 'auto')
     assert.equal(initial.sandbox.toolchains.bash.allow_network, false)
     assert.equal(initial.sandbox.toolchains.python.image, 'python:3.12-slim')
     assert.equal(initial.sandbox.toolchains.node.image, 'node:22-slim')
 
     const toml = await readFile(home.daemonConfig, 'utf8')
-    const enabledToml = toml.replace(/(\[sandbox\][\s\S]*?enabled\s*=\s*)false/, '$1true')
-    assert.notEqual(enabledToml, toml)
-    await writeFile(home.daemonConfig, enabledToml, 'utf8')
+    const editedToml = toml.replace(/(\[sandbox\][\s\S]*?mount_mode\s*=\s*)"auto"/, '$1"recreate"')
+    assert.notEqual(editedToml, toml)
+    await writeFile(home.daemonConfig, editedToml, 'utf8')
     await initializeHome(dir, { port: 0 })
     const reloaded = await loadDaemonConfig(dir)
-    assert.equal(reloaded.sandbox.enabled, true)
+    assert.equal(reloaded.sandbox.mount_mode, 'recreate')
 
     const fakeDocker = createOrphanDocker(reloaded.paths.root)
     const daemon = await createDaemon({ directory: dir, port: 0, dockerClient: fakeDocker.client })
@@ -108,14 +109,13 @@ test('initializeHome writes [sandbox] defaults, preserves edits and daemon recon
 
     const status = await rpcPost(bound.url, daemon.config.token, 'daemon.status')
     assert.deepEqual(status.result.sandbox, {
-        enabled: true,
         healthy: true,
         active_containers: 0,
         quarantined_count: 0,
     })
 
     const sandboxStatus = await rpcPost(bound.url, daemon.config.token, 'daemon.sandbox.status')
-    assert.equal(sandboxStatus.result.enabled, true)
+    assert.equal(sandboxStatus.result.healthy, true)
     assert.deepEqual(sandboxStatus.result.quarantined, [])
 
     const manualReconcile = await rpcPost(bound.url, daemon.config.token, 'daemon.sandbox.reconcile')

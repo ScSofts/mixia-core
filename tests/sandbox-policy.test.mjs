@@ -118,7 +118,6 @@ test('fingerprintContainer separates incompatible assignments, toolchains, polic
 
 test('buildCreateArgs and buildExecCommand enforce hardened Docker flags and independent toolchains', () => {
     const config = sandboxConfigSchema.parse({
-        enabled: true,
         toolchains: {
             python: { memory_mb: 768, cpus: 2, pids_limit: 96, allow_network: true },
             node: { memory_mb: 256, tmpfs_mb: 32 },

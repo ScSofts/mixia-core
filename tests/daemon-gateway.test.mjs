@@ -6,7 +6,7 @@ import { fileURLToPath, URL } from 'node:url'
 import WebSocket from 'ws'
 import { createDaemon, initializeHome, loadDaemonConfig } from 'mixia-daemon'
 import { RPC_ERRORS } from 'mixia-rpc'
-import { temporaryDirectory } from './fixture.mjs'
+import { noopDockerClient, temporaryDirectory } from './fixture.mjs'
 
 const { AbortController, AbortSignal, fetch } = globalThis
 
@@ -68,7 +68,7 @@ test('gateway enforces remote-bind safety, bearer auth, single-use WS tickets an
 
     await assert.rejects(() => loadDaemonConfig(dir, { host: '0.0.0.0', allowRemote: false }), /allow_remote/)
 
-    const daemon = await createDaemon({ directory: dir, port: 0 })
+    const daemon = await createDaemon({ directory: dir, port: 0, dockerClient: noopDockerClient() })
     const bound = await daemon.start()
     t.after(() => daemon.close(500))
 
@@ -186,6 +186,7 @@ test('mixia-daemon directly hosts core and manages kernel and reusable worker pr
         port: 0,
         kernelEntry: kernelFixture,
         workerEntry: workerFixture,
+        dockerClient: noopDockerClient(),
     })
     const bound = await daemon.start()
     t.after(() => daemon.close(2_000))

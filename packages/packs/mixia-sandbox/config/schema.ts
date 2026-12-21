@@ -72,10 +72,9 @@ export type SandboxMountMode = (typeof SANDBOX_MOUNT_MODES)[number]
 
 /**
  * Validates the root [sandbox] configuration table in daemon.toml.
- * Disabled by default so homes without Docker keep working until explicitly enabled.
+ * Docker sandbox execution is always enabled; individual toolchains remain configurable.
  */
 export const sandboxConfigSchema = z.strictObject({
-    enabled: z.boolean().default(false),
     transport: z.enum(SANDBOX_TRANSPORTS).default('auto'),
     docker_bin: nonempty.default('docker'),
     docker_socket: nonempty.default('/var/run/docker.sock'),

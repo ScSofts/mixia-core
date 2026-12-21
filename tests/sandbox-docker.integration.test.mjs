@@ -32,7 +32,7 @@ test('live Docker smoke: read-only defaults, writable scopes, kernel tmpfs and p
     await mkdir(join(root, 'work'), { recursive: true })
 
     const manager = createSandboxManager({
-        config: sandboxConfigSchema.parse({ enabled: true }),
+        config: sandboxConfigSchema.parse({}),
         dataDir: dir,
         storage,
     })

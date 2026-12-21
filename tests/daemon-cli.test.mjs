@@ -8,7 +8,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { promisify } from 'node:util'
 import { defaultDaemonToml } from 'mixia-daemon'
 import { parseDaemonOptions } from '../packages/apps/mixia-daemon/dist/startup/arguments.js'
-import { temporaryDirectory } from './fixture.mjs'
+import { startMockDockerSocket, temporaryDirectory } from './fixture.mjs'
 
 const entry = fileURLToPath(new URL('../packages/apps/mixia-daemon/bin.js', import.meta.url))
 const execute = promisify(execFile)
@@ -27,8 +27,16 @@ test('daemon parser requires one command and leaves launch settings to configura
 
 test('detached CLI discovers a custom home, reloads settings on restart and releases both leases', async (t) => {
     const cwd = temporaryDirectory(t)
+    const dockerSocket = await startMockDockerSocket(t)
     const home = join(cwd, 'custom home')
     const config = join(home, 'daemon', 'daemon.toml')
+
+    /** Generate a valid daemon.toml configured to talk to the local mock Docker socket. */
+    function configWithMockDocker(workspace) {
+        return defaultDaemonToml({ port: 0, workspace })
+            .replace(/transport\s*=\s*"auto"/, 'transport = "socket"')
+            .replace(/docker_socket\s*=\s*"[^"]*"/, `docker_socket = ${JSON.stringify(dockerSocket)}`)
+    }
     const env = {
         ...process.env,
         HOME: cwd,
@@ -50,7 +58,7 @@ test('detached CLI discovers a custom home, reloads settings on restart and rele
 
     assert.equal((await run('status')).running, false)
     await run('init', '--path', home)
-    await writeFile(config, defaultDaemonToml({ port: 0, workspace: 'first' }))
+    await writeFile(config, configWithMockDocker('first'))
     try {
         const started = await run('run', '--path', home, '--detach')
         const current = await run('status')
@@ -63,7 +71,7 @@ test('detached CLI discovers a custom home, reloads settings on restart and rele
         await writeFile(config, 'invalid = true')
         await assert.rejects(run('restart'), /Invalid daemon configuration/)
         assert.equal((await run('status')).pid, current.pid)
-        await writeFile(config, defaultDaemonToml({ port: 0, workspace: 'second' }))
+        await writeFile(config, configWithMockDocker('second'))
         const restarted = await run('restart')
         assert.notEqual(restarted.pid, current.pid)
         assert.notEqual(restarted.core_pid, current.core_pid)

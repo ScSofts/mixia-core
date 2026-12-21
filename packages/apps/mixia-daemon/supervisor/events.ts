@@ -55,7 +55,7 @@ export interface SupervisorStatus {
     circuit_open: boolean
     recoverable_sessions: number
     processes: ProcessInventory | null
-    sandbox: Pick<SandboxStatusSnapshot, 'enabled' | 'healthy' | 'active_containers' | 'quarantined_count'>
+    sandbox: Pick<SandboxStatusSnapshot, 'healthy' | 'active_containers' | 'quarantined_count'>
 }
 
 /** Reports the outcome of a version switch operation, including automatic rollback status. */

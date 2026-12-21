@@ -62,7 +62,7 @@ export function createDaemonSandboxController(options: DaemonSandboxOptions) {
             onLog: options.logger?.write,
         })
         activeManager = manager
-        const packs = options.config.enabled ? [createSandboxPack(manager)] : []
+        const packs = [createSandboxPack(manager)]
         return {
             execution: manager.lifecycleHooks,
             packs,
@@ -82,7 +82,6 @@ export function createDaemonSandboxController(options: DaemonSandboxOptions) {
         }
         const quarantined = quarantine.list()
         return {
-            enabled: options.config.enabled,
             healthy: quarantined.length === 0,
             active_containers: 0,
             quarantined_count: quarantined.length,
@@ -93,13 +92,6 @@ export function createDaemonSandboxController(options: DaemonSandboxOptions) {
 
     /** Reconcile orphaned containers and clear resolved quarantine entries on operator request. */
     async function reconcile(reason = 'manual'): Promise<SandboxReconcileSummary> {
-        if (!options.config.enabled) {
-            return {
-                cleaned: 0,
-                cleared_quarantine: quarantine.clearAll(),
-                remaining_quarantine: 0,
-            }
-        }
         await docker.ping()
         const summary = await reconcileHomeContainers({
             docker,

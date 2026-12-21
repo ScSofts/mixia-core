@@ -55,7 +55,6 @@ export interface SandboxRunResult {
 
 /** Non-sensitive operational status snapshot exposed via daemon.status and daemon.sandbox.status. */
 export interface SandboxStatusSnapshot {
-    readonly enabled: boolean
     readonly healthy: boolean
     readonly active_containers: number
     readonly quarantined_count: number
@@ -86,9 +85,8 @@ function resolveTimeout(requested: number | undefined, ceiling: number): number 
     return Math.min(requested, ceiling)
 }
 
-/** Validate host-level enablement and network ceilings before touching locks or Docker. */
+/** Validate host-level toolchain enablement and network ceilings before touching locks or Docker. */
 function assertHostPolicy(config: SandboxConfig, toolchain: ToolchainName, network: boolean) {
-    check(config.enabled, 'Sandbox execution is disabled in daemon.toml', 'DENIED')
     const policy = config.toolchains[toolchain]
     check(policy.enabled, `Sandbox toolchain "${toolchain}" is disabled in daemon.toml`, 'DENIED')
     check(
@@ -209,7 +207,6 @@ export function createSandboxManager(options: SandboxManagerOptions) {
         const active = lifecycle.listActive()
         const quarantined = quarantine.list()
         return {
-            enabled: options.config.enabled,
             healthy: quarantined.length === 0,
             active_containers: active.length,
             quarantined_count: quarantined.length,

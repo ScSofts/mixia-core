@@ -220,15 +220,14 @@ what can be delegated. The default `["*"]` permits compatibility with any pack.
 Workers start with only the grants their parent explicitly delegates.
 
 The CLI registers the built-in filesystem, sharing, verification and global
-configuration packs explicitly. When `[sandbox].enabled = true` is configured in
-`$DATA_DIR/daemon/daemon.toml`, `mixia-daemon` additionally registers `mixia-sandbox`
-(`sandbox.bash`, `sandbox.python`, `sandbox.node`) with independent
-`[sandbox.toolchains.*]` image, CPU, memory, PID, tmpfs, timeout and `allow_network`
-policies (network disabled by default). Key `[sandbox]` host settings:
+configuration packs explicitly. `mixia-daemon` always registers `mixia-sandbox`
+(`sandbox.bash`, `sandbox.python`, `sandbox.node`) configured under `[sandbox]` in
+`$DATA_DIR/daemon/daemon.toml`, with independent `[sandbox.toolchains.*]` image, CPU,
+memory, PID, tmpfs, timeout and `allow_network` policies (network disabled by
+default). Key `[sandbox]` host settings:
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `enabled` | `false` | Enable Docker sandbox tools and startup orphan reconciliation |
 | `transport` | `"auto"` | `"auto"` (Unix socket on POSIX when present, else CLI), `"socket"`, or `"cli"` |
 | `docker_socket` | `"/var/run/docker.sock"` | Local Docker Engine Unix socket path (overridden by `DOCKER_HOST=unix://...`) |
 | `docker_bin` | `"docker"` | CLI executable used when `transport` resolves to `"cli"` |

@@ -90,11 +90,8 @@ export function createSandboxReconciler(options: SandboxReconcilerOptions) {
     return {
         name: 'sandbox-containers',
         phase: 'pre_spawn' as const,
-        /** Clean orphaned containers labeled for this Mixia home when sandbox is enabled. */
+        /** Clean orphaned containers and stale rslave mounts labeled for this Mixia home. */
         reconcile: async (context: SandboxReconcileContext) => {
-            if (!options.config.enabled) {
-                return { name: 'sandbox-containers', cleaned: 0, interrupted: [] }
-            }
             await options.docker.ping()
             const summary = await reconcileHomeContainers({
                 docker: options.docker,

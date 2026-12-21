@@ -30,8 +30,7 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
         ...(options.reconcilers ?? []),
     ]
 
-    const disabledSandbox: SandboxStatusSnapshot = {
-        enabled: false,
+    const emptySandbox: SandboxStatusSnapshot = {
         healthy: true,
         active_containers: 0,
         quarantined_count: 0,
@@ -270,10 +269,10 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
                 missedHeartbeats: monitor?.missedCount() ?? 0,
                 metrics: recoveryLoop.snapshot(),
                 recoverableSessions: options.recovery.list().length,
-                sandbox: options.sandbox?.status() ?? disabledSandbox,
+                sandbox: options.sandbox?.status() ?? emptySandbox,
             }),
         /** Return the detailed sandbox status snapshot including active and quarantined containers. */
-        sandboxStatus: () => options.sandbox?.status() ?? disabledSandbox,
+        sandboxStatus: () => options.sandbox?.status() ?? emptySandbox,
         /** Reconcile orphaned Docker containers and clear resolved quarantine entries. */
         reconcileSandbox: () =>
             options.sandbox

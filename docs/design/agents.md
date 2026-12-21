@@ -10,7 +10,7 @@ workspaces, and asynchronous task scheduling. Clients own interaction and render
 Mixia supplies structured results, permission requests and runtime events over local
 JSON-RPC 2.0 stdio streams.
 
-Network-facing HTTP/WebSocket APIs, persistent process supervision, optional Docker
+Network-facing HTTP/WebSocket APIs, persistent process supervision, Docker
 sandboxes and `mixia-core` version management live in **`mixia-daemon`** (run locally
 or inside the persistent Linux `mixia-runtime` container). Trusted local clients can
 also connect directly to `mixia-cli` over stdio.

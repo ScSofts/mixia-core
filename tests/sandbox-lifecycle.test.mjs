@@ -108,7 +108,7 @@ function createFakeDocker(behavior = {}) {
 test('worker container reuses compatible slot, recreates on policy change and enforces atomic locks', async (t) => {
     const dir = temporaryDirectory(t)
     const fake = createFakeDocker()
-    const config = sandboxConfigSchema.parse({ enabled: true })
+    const config = sandboxConfigSchema.parse({})
     let manager
     const runtime = await createRuntime({
         directory: dir,
@@ -194,7 +194,7 @@ test('stray descendants, failed cleanup quarantine and kernel read-only enforcem
         /** Simulate a failed docker rm on ctr-2 to trigger quarantine. */
         failRemove: (id) => blockRemove && id === 'ctr-2',
     })
-    const config = sandboxConfigSchema.parse({ enabled: true })
+    const config = sandboxConfigSchema.parse({})
     const runtime = await createRuntime({
         directory: dir,
         /** Unused embedded executor. */

@@ -95,11 +95,11 @@ dependencies and cannot infer waits inside arbitrary tools or remote services.
 
 ## Docker sandbox containers (`mixia-sandbox`)
 
-When `[sandbox].enabled = true` in `daemon.toml`, the daemon associates **one
-hardened Docker container with each occupied worker slot** (`worker:<slot>`) and
-**one strictly read-only workspace container with each active kernel**
-(`kernel:<tid>`, allowing writable container-internal `/tmp` and `/scratch`
-`tmpfs` while rejecting any non-empty `lock_scopes`). Bash, Python and Node.js
+`mixia-daemon` always activates `mixia-sandbox` (configured under `[sandbox]` in
+`daemon.toml`), associating **one hardened Docker container with each occupied worker
+slot** (`worker:<slot>`) and **one strictly read-only workspace container with each
+active kernel** (`kernel:<tid>`, allowing writable container-internal `/tmp` and
+`/scratch` `tmpfs` while rejecting any non-empty `lock_scopes`). Bash, Python and Node.js
 toolchains share the container lifecycle engine with independent image, resource
 and network policies. The agent process and its credentials stay on the host
 outside the container. Containers are reused only when the compatibility

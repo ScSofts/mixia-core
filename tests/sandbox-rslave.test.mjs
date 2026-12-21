@@ -167,7 +167,7 @@ test('rslave lifecycle switches RO/RW in place, handles EBUSY fallback and keeps
     })
     const fakeDocker = createSpecDocker()
     const manager = createSandboxManager({
-        config: sandboxConfigSchema.parse({ enabled: true, mount_mode: 'rslave' }),
+        config: sandboxConfigSchema.parse({ mount_mode: 'rslave' }),
         dataDir: dir,
         storage,
         docker: fakeDocker.client,

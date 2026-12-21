@@ -38,7 +38,7 @@ sudo mount --make-rshared /var/lib/mixia
 docker compose up -d --build
 ```
 
-On first boot, Mixia initializes `/var/lib/mixia` automatically while preserving any existing edits. To expose the gateway through Docker's `127.0.0.1:4789:4789` port mapping and enable Docker sandboxes, edit `/var/lib/mixia/daemon/daemon.toml` (set `network.host = "0.0.0.0"`, `network.allow_remote = true`, and `[sandbox] enabled = true`), then run `docker compose restart`.
+On first boot, Mixia initializes `/var/lib/mixia` automatically while preserving any existing edits. Docker sandboxes are always active. To expose the gateway through Docker's `127.0.0.1:4789:4789` port mapping, edit `/var/lib/mixia/daemon/daemon.toml` (set `network.host = "0.0.0.0"` and `network.allow_remote = true`), then run `docker compose restart`.
 
 Check that the gateway is healthy:
 
@@ -98,7 +98,7 @@ node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 
 - **Kernel & Worker agents**: You talk only to the **Kernel**. It plans the work, maintains shared `WORKSPACE.md` notes, and spawns **Workers** with only the abilities and context each subtask needs. Every agent keeps its own private conversation history.
 - **Process pool & daemon**: `mixia-daemon` serves the authenticated HTTP/WebSocket gateway, recovers interrupted sessions without replaying side effects, and runs each active Kernel and pooled Worker in its own isolated Node.js process.
-- **Workspaces, locks & Docker sandboxes**: Files live in isolated project workspaces plus a shared `global` asset library. Writes require exclusive path locks, protected files (`WORKSPACE.md`, `workspace-config.toml`) cannot be overwritten by workers, and optional `mixia-sandbox` containers run Bash, Python, and Node.js unprivileged (`--read-only`, `--cap-drop=ALL`, `--network=none` by default) with explicit writable `lock_scopes`.
+- **Workspaces, locks & Docker sandboxes**: Files live in isolated project workspaces plus a shared `global` asset library. Writes require exclusive path locks, protected files (`WORKSPACE.md`, `workspace-config.toml`) cannot be overwritten by workers, and `mixia-sandbox` containers run Bash, Python, and Node.js unprivileged (`--read-only`, `--cap-drop=ALL`, `--network=none` by default) with explicit writable `lock_scopes`.
 
 Keep `$DATA_DIR` private—session histories are stored in plaintext, and Mixia enforces boundaries on operations routed through the agent.
 

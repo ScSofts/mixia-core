@@ -146,7 +146,6 @@ export function buildSupervisorStatus(params: {
         recoverable_sessions: params.recoverableSessions,
         processes: params.current?.processes?.() ?? null,
         sandbox: {
-            enabled: params.sandbox.enabled,
             healthy: params.sandbox.healthy,
             active_containers: params.sandbox.active_containers,
             quarantined_count: params.sandbox.quarantined_count,
