@@ -19,17 +19,18 @@ export const LABEL_WORKSPACE = 'mixia.workspace_id'
 /** Docker label key recording the configured toolchain name. */
 export const LABEL_TOOLCHAIN = 'mixia.toolchain'
 
-/** Quote a CSV field for Docker --mount syntax when a host path contains commas or quotes. */
-function mountField(value: string): string {
-    if (!/[,"]/.test(value)) {
-        return value
+/** Format one Docker --mount CSV key=value field, quoting the entire entry when needed. */
+function mountOption(key: string, value: string): string {
+    const entry = `${key}=${value}`
+    if (!/[,"\r\n]/.test(entry)) {
+        return entry
     }
-    return `"${value.replaceAll('"', '""')}"`
+    return `"${entry.replaceAll('"', '""')}"`
 }
 
 /** Build one Docker --mount bind specification for a workspace or writable scope directory. */
 function bindMountArg(source: string, target: string, readonly: boolean): string {
-    const base = `type=bind,source=${mountField(source)},target=${mountField(target)}`
+    const base = `type=bind,${mountOption('source', source)},${mountOption('target', target)}`
     return readonly ? `${base},readonly` : base
 }
 

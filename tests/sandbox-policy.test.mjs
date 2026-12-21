@@ -174,3 +174,48 @@ test('buildCreateArgs and buildExecCommand enforce hardened Docker flags and ind
         'sandbox.network.node',
     ])
 })
+
+test('buildCreateArgs quotes full key=value CSV fields for mount paths with commas or quotes', () => {
+    const config = defaultSandboxConfig()
+    const spec = buildContainerSpec({
+        owner: { kind: 'worker', slot: 0 },
+        assignment: 'assign-csv',
+        workspaceId: 'proj',
+        workspaceRoot: '/data/team,one/proj',
+        workspaceEpoch: 0,
+        toolchain: 'bash',
+        policy: config.toolchains.bash,
+        user: config.user,
+        network: 'none',
+        scopes: [
+            {
+                scope: 'dir with spaces',
+                hostPath: '/data/team,one/proj/dir with spaces',
+                containerPath: '/workspace/dir with spaces',
+            },
+            {
+                scope: 'dir,with,comma',
+                hostPath: '/data/team,one/proj/dir,with,comma',
+                containerPath: '/workspace/dir,with,comma',
+            },
+            {
+                scope: 'dir"quote',
+                hostPath: '/data/team,one/proj/dir"quote',
+                containerPath: '/workspace/dir"quote',
+            },
+        ],
+    })
+    const args = buildCreateArgs(spec, hashHomeDirectory('/data'), 'inst-csv')
+    assert(args.includes('type=bind,"source=/data/team,one/proj",target=/workspace,readonly'))
+    assert(
+        args.includes(
+            'type=bind,"source=/data/team,one/proj/dir with spaces",target=/workspace/dir with spaces',
+        ),
+    )
+    assert(
+        args.includes(
+            'type=bind,"source=/data/team,one/proj/dir,with,comma","target=/workspace/dir,with,comma"',
+        ),
+    )
+    assert(args.includes('type=bind,"source=/data/team,one/proj/dir""quote","target=/workspace/dir""quote"'))
+})
