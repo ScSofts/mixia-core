@@ -27,10 +27,7 @@ const chatSchema = z.object({
             z.object({
                 message: z.object({
                     content: z.string().nullish(),
-                    tool_calls: z
-                        .array(z.object({ function: fnSchema }))
-                        .max(1)
-                        .nullish(),
+                    tool_calls: z.array(z.object({ function: fnSchema })).nullish(),
                 }),
             }),
         )
@@ -49,23 +46,50 @@ const responsesSchema = z.object({
     ),
 })
 
-/** Extract the assistant text, optional single function call and usage from a provider reply. */
+/** Extract the assistant text, all returned function calls and usage from a provider reply. */
 export function readReply(input: unknown, chat: boolean) {
     if (chat) {
         const data = validate(chatSchema, input, 'chat completion', 'PROVIDER')
         const msg = data.choices[0]!.message
-        return { fn: msg.tool_calls?.[0]?.function, text: msg.content, usage: data.usage }
+        const fns = (msg.tool_calls ?? []).map((item) => item.function)
+        return { fns, text: msg.content, usage: data.usage }
     }
     const data = validate(responsesSchema, input, 'provider response', 'PROVIDER')
-    const calls = data.output.filter((item) => item.type === 'function_call')
-    check(calls.length <= 1, 'Expected one function call', 'PROVIDER')
-    const fn = calls.length ? validate(fnSchema, calls[0], 'function call', 'PROVIDER') : undefined
+    const fns = data.output
+        .filter((item) => item.type === 'function_call')
+        .map((item) => validate(fnSchema, item, 'function call', 'PROVIDER'))
     const text = data.output
         .filter((item) => item.type === 'message')
         .flatMap((item) => item.content ?? [])
         .map((part) => part.text)
         .join('')
-    return { fn, text, usage: data.usage }
+    return { fns, text, usage: data.usage }
+}
+
+/** Decode one wire function call after verifying it against the active tool map. */
+function decodeWireCall(
+    fn: { name: string; arguments: string },
+    names: ReadonlyMap<string, string>,
+): Response {
+    const logical = names.get(fn.name)
+    check(logical, 'Unrecognized provider function', 'PROVIDER')
+    return decode(logical, fn.arguments)
+}
+
+/** Decode and merge one or more provider function calls into a single core Response. */
+export function decodeAll(
+    fns: readonly { name: string; arguments: string }[],
+    names: ReadonlyMap<string, string>,
+): Response {
+    const parts = fns.map((fn) => decodeWireCall(fn, names))
+    const accept = parts.flatMap((part) => part.accept ?? [])
+    const calls = parts.flatMap((part) => part.calls ?? [])
+    const deliverable = parts.findLast((part) => part.deliverable !== undefined)?.deliverable
+    return {
+        ...(accept.length ? { accept } : {}),
+        ...(deliverable ? { deliverable } : {}),
+        ...(calls.length ? { calls } : {}),
+    }
 }
 
 /** Parse function arguments and normalize review, submission and ordinary tool decisions. */

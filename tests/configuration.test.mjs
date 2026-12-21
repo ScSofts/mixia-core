@@ -6,6 +6,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { createProviderModel, createServer, providerAdapters } from 'mixia-cli'
+import { chatCompletions } from 'mixia-openai'
 import { parse, stringify } from 'smol-toml'
 import { globalSettings, hostDefaults, loadConfiguration, PROVIDER_ADAPTERS } from 'mixia-config'
 import {
@@ -17,6 +18,7 @@ import {
     retrievalDefaults,
     taskStatusSchema,
     TERMINAL_TASK_STATUSES,
+    uuid,
     viewDefaults,
 } from 'mixia-core'
 import {
@@ -184,4 +186,55 @@ test('initialization preserves worker overrides and rejects invalid settings', a
     assert.equal(workers[0].model, 'local')
     await writeFile(worker, 'model = false')
     await assert.rejects(() => loadConfiguration(path), { code: 'CONFIG' })
+})
+
+test('chat-completions adapter decodes multiple tool_calls returned in one model turn', async () => {
+    const model = chatCompletions({
+        endpoint: 'http://127.0.0.1/mock',
+        /** Return two tool calls in one Chat Completions message to verify multi-call merging. */
+        fetch: async (_url, init) => {
+            const payload = JSON.parse(init.body)
+            /** Resolve the encoded wire tool name for one logical syscall name. */
+            const wire = (name) =>
+                payload.tools.find((item) => item.function.description.startsWith(`${name} — `)).function.name
+            return {
+                ok: true,
+                status: 200,
+                /** Return a synthetic Chat Completions JSON envelope with two tool_calls. */
+                json: async () => ({
+                    choices: [
+                        {
+                            message: {
+                                content: null,
+                                tool_calls: [
+                                    { function: { name: wire('review'), arguments: '{"accept":["w-1"]}' } },
+                                    { function: { name: wire('knowledge-read'), arguments: '{}' } },
+                                ],
+                            },
+                        },
+                    ],
+                }),
+            }
+        },
+    })
+    const reply = await model({
+        model: 'test-model',
+        messages: [
+            {
+                id: uuid(),
+                role: 'user',
+                sender: { type: 'user' },
+                created_at: Date.now(),
+                content: [{ type: 'text', text: 'finish' }],
+            },
+        ],
+        tools: [
+            { name: 'review', description: 'accept children', parameters: {} },
+            { name: 'knowledge-read', description: 'read workspace doc', parameters: {} },
+        ],
+        signal: new globalThis.AbortController().signal,
+        generation: {},
+    })
+    assert.deepEqual(reply.accept, ['w-1'])
+    assert.deepEqual(reply.calls, [{ name: 'knowledge-read', args: {} }])
 })
