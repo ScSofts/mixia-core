@@ -60,7 +60,7 @@ function createFakeMountController(behavior = {}) {
 }
 
 /** Create a lightweight fake DockerClient supporting createFromSpec and live container tracking. */
-function createSpecDocker() {
+function createSpecDocker(timeline = []) {
     let seq = 0
     const running = new Set()
     const created = []
@@ -79,11 +79,13 @@ function createSpecDocker() {
             createFromSpec: async (payload) => {
                 const id = `sock-ctr-${++seq}`
                 created.push({ id, payload })
+                timeline.push(`create:${id}`)
                 return id
             },
             /** Mark container running on start. */
             start: async (id) => {
                 running.add(id)
+                timeline.push(`start:${id}`)
             },
             /** Simulate clean command execution. */
             exec: async (options) => ({
@@ -159,13 +161,19 @@ test('rslave lifecycle switches RO/RW in place, handles EBUSY fallback and keeps
 
     let failNextSync = false
     let failNextClear = false
+    const timeline = []
     const fakeMount = createFakeMountController({
         /** Trigger EBUSY on live unmount of an active scope to test recreate fallback. */
-        failSync: (current) => failNextSync && current.length > 0,
+        failSync: (current, next) => {
+            timeline.push(
+                `sync:${current.map((i) => i.scope).join(',')}>${next.map((i) => i.scope).join(',')}`,
+            )
+            return failNextSync && current.length > 0
+        },
         /** Trigger EBUSY on idle scope clearance to test teardown fallback. */
         failClear: () => failNextClear,
     })
-    const fakeDocker = createSpecDocker()
+    const fakeDocker = createSpecDocker(timeline)
     const manager = createSandboxManager({
         config: sandboxConfigSchema.parse({ mount_mode: 'rslave' }),
         dataDir: dir,
@@ -205,6 +213,10 @@ test('rslave lifecycle switches RO/RW in place, handles EBUSY fallback and keeps
     failNextSync = false
     assert.equal(fakeDocker.created.length, 2)
     assert.equal(fakeDocker.removed.length, 1)
+    assert(
+        timeline.indexOf('start:sock-ctr-2') < timeline.lastIndexOf('sync:>b'),
+        'Initial writable rslave scopes must be mounted after docker.start so runc does not remount them RO',
+    )
 
     failNextClear = true
     await manager.lifecycleHooks.onSlotRelease(0, 'idle')

@@ -62,13 +62,15 @@ export async function provisionManagedContainer(params: {
     try {
         if (mount) {
             stage = await mount.prepareStage(spec.ownerKey, spec.workspaceRoot)
-            await mount.syncScopes(stage, [], spec.scopes)
         }
         const override: WorkspaceMountOverride | undefined = stage
             ? { source: stage.mountSourcePath, propagation: stage.propagation }
             : undefined
         id = await createDockerContainer(deps, spec, override)
         await deps.docker.start(id, undefined)
+        if (stage && mount && spec.scopes.length > 0) {
+            await mount.syncScopes(stage, [], spec.scopes)
+        }
     } catch (error) {
         if (id) {
             await terminateContainer(deps.docker, id, deps.config.cleanup_timeout_ms)
