@@ -220,15 +220,29 @@ what can be delegated. The default `["*"]` permits compatibility with any pack.
 Workers start with only the grants their parent explicitly delegates.
 
 The CLI registers the built-in filesystem, sharing, verification and global
-configuration packs explicitly. When `sandbox.enabled = true` is configured in
-`$DATA_DIR/daemon/daemon.toml`, `mixia-daemon` additionally registers the
-`mixia-sandbox` pack (`sandbox.bash`, `sandbox.python`, `sandbox.node`) with
-independent `[sandbox.toolchains.*]` image, CPU, memory, PID, tmpfs, timeout and
-`allow_network` policies (all disabled for network by default). `WORKSPACE.md`,
-`workspace-config.toml` and `.runtime` can never be mounted writable in any
-container, and kernels are limited to read-only workspace access (`lock_scopes = []`)
-while container `/tmp` and `/scratch` remain writable `tmpfs`. The TypeScript files
-in `abilities/` are starter notes; the server never imports code from the data directory.
+configuration packs explicitly. When `[sandbox].enabled = true` is configured in
+`$DATA_DIR/daemon/daemon.toml`, `mixia-daemon` additionally registers `mixia-sandbox`
+(`sandbox.bash`, `sandbox.python`, `sandbox.node`) with independent
+`[sandbox.toolchains.*]` image, CPU, memory, PID, tmpfs, timeout and `allow_network`
+policies (network disabled by default). Key `[sandbox]` host settings:
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `enabled` | `false` | Enable Docker sandbox tools and startup orphan reconciliation |
+| `transport` | `"auto"` | `"auto"` (Unix socket on POSIX when present, else CLI), `"socket"`, or `"cli"` |
+| `docker_socket` | `"/var/run/docker.sock"` | Local Docker Engine Unix socket path (overridden by `DOCKER_HOST=unix://...`) |
+| `docker_bin` | `"docker"` | CLI executable used when `transport` resolves to `"cli"` |
+| `mount_mode` | `"auto"` | `"auto"` (live Linux `rslave` when `CAP_SYS_ADMIN` is available, else recreate), `"rslave"`, or `"recreate"` |
+| `host_data_dir` | *(unset)* | Optional Docker-host path prefix when `mixia-daemon` runs inside a container with a different mount path |
+| `user` | `"65532:65532"` | Unprivileged container `uid:gid` (align with host `uid:gid` or directory ownership on native Linux ext4) |
+| `cleanup_timeout_ms` | `10000` | Timeout in ms for container teardown, stray-PID checks and unmount operations |
+| `container_idle_ms` | `60000` | Idle TTL in ms for warm read-only worker slot containers |
+
+`WORKSPACE.md`, `workspace-config.toml` and `.runtime` can never be mounted writable
+in any container, and kernels are limited to read-only workspace access
+(`lock_scopes = []`) while container `/tmp` and `/scratch` remain writable `tmpfs`.
+The TypeScript files in `abilities/` are starter notes; the server never imports code
+from the data directory.
 
 ### Modifying global agent settings
 

@@ -2,7 +2,7 @@
 
 # Mixia
 
-通过系统调用协调多个 AI 智能体的无头 Node.js 运行时。
+具备隔离工作区、细粒度权限控制与 Docker 沙箱的自主 AI 智能体。
 
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -12,178 +12,128 @@
 
 [English](README.md) · **简体中文**
 
-[为什么选择 Mixia](#为什么选择-mixia) · [快速开始](#快速开始) · [使用指南](#使用指南) · [系统架构](#系统架构) · [文档索引](#文档索引) · [开发](#开发)
+[为什么选择 Mixia](#为什么选择-mixia) · [快速开始](#快速开始) · [使用指南](#使用指南) · [工作原理](#工作原理) · [文档索引](#文档索引) · [开发](#开发)
 
 </div>
 
 ## 为什么选择 Mixia？
 
-Kernel 负责任务分配和验收。例如，构建网站时，可以让一个 Worker 修改页面，另一个 Worker 以只读权限审查成果。
+Mixia 是一个面向真实项目协作的多智能体 AI 助手——能够拆解复杂任务、委派专项子任务、验收成果并安全执行代码，而无需将宿主机权限无限制地暴露给模型。
 
-- 每次调用工具时，Mixia 都会检查权限，写入时会锁定文件。
-- Worker 可以共享项目文件，各自的对话保持私密。
-- Kernel 可以要求 Worker 在原任务上返工，保留任务历史。
+- **规划、委派与验收**：面向用户的 **Kernel** 智能体负责拆解目标、将子任务委派给专项 **Worker** 智能体、验收交付物，并可在同一任务上要求返工而不丢失上下文。
+- **以代码而非提示词强制保障安全**：每次文件修改、命令执行与权限申请都在执行前由代码严格校验，支持原子写锁与高权限操作的用户审批。
+- **隔离工作区与 Docker 沙箱**：项目文件按工作区独立存放（支持 fork/merge 与共享 `WORKSPACE.md`）。Worker 可在加固的 Docker 沙箱中运行 Bash、Python 和 Node.js，默认只读并仅挂载显式授权的可写目录。
+- **无头协议接口**：通过 HTTP、WebSocket 或 stdio 上的 JSON-RPC 2.0，自由接入任意 Web UI、桌面端或命令行客户端。
 
 ## 快速开始
 
-使用 **Node.js 22.18+**、**Yarn Classic 1.22.x** 和 Bash，在仓库根目录执行以下命令。以下步骤无需模型 API 密钥。
+在 Docker 容器中运行 Mixia，直接通过 `/var/run/docker.sock` 与 Linux `rslave` 挂载管理沙箱（RO ↔ RW 权限切换约 63 ms）：
 
 ```bash
-yarn install --frozen-lockfile
-yarn build
-DATA_DIR="$PWD/.mixia"
-yarn daemon init --path "$DATA_DIR"
-yarn daemon run --path "$DATA_DIR" --detach
-yarn daemon status
+# 在根挂载默认为 private 的 WSL2 或 Linux 宿主机上，首次需将主目录设为 rshared：
+sudo mkdir -p /var/lib/mixia
+sudo mount --bind /var/lib/mixia /var/lib/mixia
+sudo mount --make-rshared /var/lib/mixia
+
+docker compose up -d --build
 ```
 
-初始化会补齐缺失文件并保留已有修改。守护进程就绪后，`run --detach` 和 `status` 各输出一行 JSON，以下为节选。
+首次启动时 Mixia 会自动初始化 `/var/lib/mixia` 并保留已有修改。如需通过 Docker 的 `127.0.0.1:4789:4789` 端口映射访问网关并启用 Docker 沙箱，请编辑 `/var/lib/mixia/daemon/daemon.toml`（设置 `network.host = "0.0.0.0"`、`network.allow_remote = true` 以及 `[sandbox] enabled = true`），然后执行 `docker compose restart`。
 
-```json
-{"running":true,"state":"ready","mode":"direct","pid":10272,"core_pid":10272,"url":"http://127.0.0.1:4789"}
-```
-
-使用实际状态输出中的 `url` 检查网关。
+检查网关健康状态：
 
 ```bash
 BASE_URL="http://127.0.0.1:4789"
 curl -fsS "$BASE_URL/healthz"
+# -> {"status":"ok"}
 ```
 
-网关运行正常时会返回 `{"status":"ok"}`。
-
-省略 `--detach` 可在前台运行。使用 npm 时，运行 `MIXIA_HOME="$DATA_DIR" npm run daemon -- run --detach`。参见[完整命令与预期输出](docs/daemon.md#manage-a-local-daemon)。
+完整容器配置详见 [Docker 容器化运行](docs/daemon.md#running-in-docker-mixia-runtime)与[守护进程命令](docs/daemon.md#manage-a-local-daemon)。
 
 ## 使用指南
 
-### 列出工作区
+### 1. 配置模型服务
 
-向运行中的守护进程发送需要身份验证的 JSON-RPC 请求。此示例通过标准输入将自动生成的令牌传给 curl。
+编辑 `/var/lib/mixia/config.toml`，设置顶层 `model` 以及 `[provider]` 适配器（`openai-responses` 或 `chat-completions`）和 `api_key`，然后重启生效：
 
 ```bash
-printf 'Authorization: Bearer %s\n' "$(<"$DATA_DIR/daemon/auth.token")" |
+docker compose restart
+```
+
+详见[模型配置文档](docs/configuration.md#model-provider)。
+
+### 2. 通过 JSON-RPC 2.0 与 Mixia 交互
+
+所有请求均使用 `/var/lib/mixia/daemon/auth.token` 中自动生成的 Bearer 令牌鉴权。例如列出当前工作区：
+
+```bash
+printf 'Authorization: Bearer %s\n' "$(</var/lib/mixia/daemon/auth.token)" |
   curl -fsS "$BASE_URL/v1/rpc" -H @- -H 'Content-Type: application/json' \
     --data '{"jsonrpc":"2.0","id":1,"method":"workspace.list"}'
+# -> {"jsonrpc":"2.0","result":["default"],"id":1}
 ```
 
-新初始化的数据目录包含一个项目工作区。
+参见 [JSON-RPC 交互示例](docs/api.md#example-exchange)，使用 `kernel.start` 发起任务、审批权限请求，并通过 `task.wait` 或 WebSocket 订阅实时事件。
 
-```json
-{"jsonrpc":"2.0","result":["default"],"id":1}
-```
+### 3. 管理容器服务
 
-### 运行模型任务
+编辑 `/var/lib/mixia/daemon/daemon.toml` 可调整监听地址、日志轮转或 `[sandbox]` 沙箱策略。
 
-1. 编辑 `$DATA_DIR/config.toml`，在顶层设置 `model`，在 `[provider]` 中选择[适配器](docs/configuration.md#model-provider)并填写对应的 `api_key`。
-2. 运行 `yarn daemon restart`，使用返回的 URL 重新连接。
-3. 按照 [JSON-RPC 示例](docs/api.md#example-exchange) 启动 Kernel、处理权限请求并等待结果。
-
-### 管理守护进程
-
-编辑 `$DATA_DIR/daemon/daemon.toml` 可修改监听地址、端口和工作区。
-
-| 命令 | 预期结果 |
+| 命令 | 说明 |
 |---|---|
-| `yarn daemon status` | 返回包含运行状态、监听地址和进程 ID 的 JSON |
-| `yarn daemon restart` | 重新加载配置并返回新的守护进程和核心进程 PID |
-| `yarn daemon stop` | 等待任务收尾后停止，返回 `"running":false` 和 `"state":"stopped"` |
-| `yarn daemon logs` | 读取 `$DATA_DIR/logs/{daemon,kernels,workers}/` 下脱敏后的最新日志（支持 `--category`、`--level`、`--limit`） |
+| `docker compose ps` | 查看容器运行状态与端口映射 |
+| `docker compose restart` | 重新加载配置并平滑重启 |
+| `docker compose logs -f` | 跟踪容器启动与运行诊断日志 |
+| `docker compose down` | 排空活跃任务并安全停止容器 |
 
-这些命令优先使用 `--path`，其次是 `MIXIA_HOME`，最后是当前目录下上次启动时使用的数据目录。
+### 4. 独立 stdio 模式
 
-### 示例项目
-
-如需[通过 stdio 构建网站](docs/clients.zh-CN.md#示例项目)，请先停止守护进程，再使用同一份 `config.toml` 启动 CLI。
+如需在本地通过 stdin/stdout 进行测试或脚本集成（如[构建网站示例](docs/clients.zh-CN.md#示例项目)），请先停止容器再直接启动 CLI：
 
 ```bash
 node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 ```
 
-CLI 不显示提示符，每行接收一条 JSON-RPC 请求。
+## 工作原理
 
-## 系统架构
+- **Kernel 与 Worker 智能体**：用户只与 **Kernel** 对话。Kernel 负责拆解任务、维护共享 `WORKSPACE.md`，并按需向 **Worker** 委派最小权限与精选上下文；每个智能体的对话历史严格私密隔离。
+- **进程池与守护进程**：`mixia-daemon` 提供带鉴权的 HTTP/WebSocket 网关，支持中断会话恢复而不自动重放副作用，并将每个活跃 Kernel 与可复用 Worker 隔离在独立 Node.js 进程中运行。
+- **工作区、文件锁与 Docker 沙箱**：项目文件隔离在各自工作区中，配合共享的 `global` 素材库使用。写入必须持有独占路径锁，Worker 无法篡改 `WORKSPACE.md` 与 `workspace-config.toml`；启用 `mixia-sandbox` 后，Bash、Python 与 Node.js 在无特权容器中运行（默认 `--read-only`、`--cap-drop=ALL`、`--network=none`），仅对显式声明的 `lock_scopes` 开放写入。
 
-客户端通过 HTTP 或 WebSocket 连接 `mixia-daemon`，也可以通过 stdio 直接连接 `mixia-cli`。两种方式都使用 JSON-RPC 2.0，并直接承载 `mixia-core`。
-
-- **守护进程**负责身份验证、中断会话恢复，并直接承载核心运行时来管理独立的 Kernel 进程与可复用的 Worker 进程池。
-- **Kernel 与 Worker 进程**各自运行独立的智能体循环并管理自身的对话状态；空闲 Worker 进程在接收新任务时会替换其上下文与能力权限后再执行推理。
-- **核心运行时、扩展包和模型适配器**统一强制校验权限、文件锁与工作区边界，提供文件、跨工作区传输以及可选的 Docker 沙箱执行能力（`mixia-sandbox`，支持 Bash、Python 与 Node.js）和模型访问。每个 Worker 槽位绑定独立容器并通过显式 `lock_scopes` 挂载可写子目录（保护 `WORKSPACE.md` 与 `workspace-config.toml`），Kernel 仅拥有工作区只读沙箱与容器内临时 `tmpfs`。
-
-请妥善保管数据目录。会话历史以明文保存。Mixia 的权限检查仅约束通过运行时执行的操作，宿主机上的其他进程仍可直接访问文件。
+请妥善保管 `$DATA_DIR`：会话历史以明文存储，Mixia 的权限边界仅约束通过智能体执行的读写与命令。
 
 ## 文档索引
 
 | 主题 | 参考资料 |
 |---|---|
-| 启动和配置 | [守护进程](docs/daemon.md) · [模型、Worker 和技能](docs/configuration.md) |
-| 客户端集成 | [JSON-RPC API](docs/api.md) · [stdio 示例](docs/clients.zh-CN.md) · [嵌入 Node.js](docs/clients.zh-CN.md#嵌入-mixia) |
-| 内部设计 | [任务与系统调用](docs/design/agents.md) · [权限与文件](docs/design/access.md) · [调度](docs/design/runtime.md) · [上下文与回溯](docs/design/compression.md) |
+| 启动与配置 | [守护进程与 Docker](docs/daemon.md) · [模型、Worker、技能与沙箱](docs/configuration.md) |
+| 客户端集成 | [JSON-RPC API](docs/api.md) · [stdio 与嵌入式示例](docs/clients.zh-CN.md) |
+| 内部设计 | [智能体、任务与系统调用](docs/design/agents.md) · [权限、文件锁与工作区](docs/design/access.md) · [调度机制](docs/design/runtime.md) · [上下文与回溯](docs/design/compression.md) · [Worker 池与 Docker 沙箱](docs/design/worker-and-container-sharing.md) |
 | 项目进展 | [包结构与路线图](docs/plan.md) · [贡献指南](AGENTS.md) |
 
 ## 开发
 
-### 环境要求与初始化
+Mixia 采用 10 个严格 TypeScript 配置的 Yarn Classic 工作区组织（`packages/core/*`、`packages/packs/*`、`packages/providers/*`、`packages/apps/*`）。
 
-本项目使用 **Node.js 22.18+** 和 **Yarn Classic 1.22.x**，在 10 个工作区之间启用严格的 TypeScript Project References。
-
-```bash
-yarn install --frozen-lockfile
-yarn build
-```
-
-### 工作区结构
-
-| 分层 | 包路径 | 职责 |
+| 分层 | 包名 | 职责 |
 |---|---|---|
-| 核心层 | `packages/core/mixia-core`、`mixia-config`、`mixia-history`、`mixia-rpc` | 运行时调度、独立进程 Kernel/Worker 循环、TOML 配置加载、历史流存储与 JSON-RPC 2.0 传输 |
-| 扩展包 | `packages/packs/mixia-fs`、`mixia-share`、`mixia-sandbox` | 文件操作、文件锁、资产校验、跨工作区传输以及基于 Docker 的 Bash/Python/Node.js 沙箱执行 |
-| 模型适配器 | `packages/providers/mixia-openai` | OpenAI Responses 与 Chat Completions 协议适配器 |
-| 应用层 | `packages/apps/mixia-daemon`、`mixia-cli` | 直接托管核心的守护进程与 HTTP/WebSocket 网关、独立的 `kernel.ts`/`worker.ts` 入口以及独立 stdio CLI |
-| 测试与工具 | `tests/`、`tooling/eslint/` | `node:test` 单元与集成测试、进程测试夹具以及自定义 ESLint 文档校验规则 |
+| 核心层 | `mixia-core`、`mixia-config`、`mixia-history`、`mixia-rpc` | 智能体编排、系统调用、权限与文件锁、TOML 配置、历史流存储与 JSON-RPC 传输 |
+| 扩展包 | `mixia-fs`、`mixia-share`、`mixia-sandbox` | 工作区文件操作与校验、跨工作区传输以及加固的 Docker Bash/Python/Node.js 沙箱 |
+| 模型适配器 | `mixia-openai` | OpenAI Responses 与 Chat Completions 协议适配器 |
+| 应用层 | `mixia-daemon`、`mixia-cli` | 后台守护进程（HTTP/WS 网关 + 进程池）与独立 stdio CLI |
 
 ### 常用脚本
 
 | 命令 | 说明 |
 |---|---|
-| `yarn build` | 按依赖顺序编译全部 10 个工作区（`tsc -b`） |
-| `yarn typecheck` | 执行全工作区严格 TypeScript 类型检查（`tsc -b --pretty false`） |
+| `yarn build` | 编译全部 10 个工作区（`tsc -b`） |
+| `yarn typecheck` | 运行全工作区严格 TypeScript 类型检查（`tsc -b --pretty false`） |
 | `yarn format` | 自动修复 Lint 问题（`eslint . --fix --max-warnings 0`）并使用 Prettier 格式化 |
-| `yarn lint` | 对所有 `.ts`、`.js` 和 `.mjs` 文件运行 ESLint，不允许存在任何警告 |
-| `yarn format:check` | 检查 Prettier 代码格式，不修改文件 |
-| `yarn test` | 构建全部工作区并运行完整的 `node --test` 测试套件 |
-| `yarn daemon <cmd>` | 构建并运行守护进程 CLI（`init`、`run`、`status`、`restart`、`stop`、`logs`） |
-| `yarn start` | 构建并启动独立的 stdio JSON-RPC 服务（`mixia-cli`） |
+| `yarn lint` | 运行 ESLint（不允许任何警告） |
+| `yarn format:check` | 检查 Prettier 格式 |
+| `yarn test` | 构建全部工作区并运行完整 `node --test` 测试套件 |
 
-构建后也可以单独运行某个测试文件：
-
-```bash
-yarn build
-node --test tests/worker-pool.test.mjs
-```
-
-### 编码规范与验证流程
-
-项目通过 [eslint.config.mjs](eslint.config.mjs) 和 [AGENTS.md](AGENTS.md) 强制执行架构与静态检查约束：
-
-- **函数式模块化**：使用函数、组合与带类型的工厂实现功能，禁止使用类和继承。
-- **扁平控制流**：禁止在循环或条件语句中直接嵌套另一层循环或条件语句；通过守卫语句、提前返回和具名辅助函数保持逻辑扁平，并始终使用花括号。
-- **小文件与完整注释**：单文件不超过 300 行，每个函数和导出上方都需提供描述性注释，重要接口与契约需编写 JSDoc；禁止使用行内 ESLint 禁用注释。
-- **运行时边界**：保持 `mixia-core` 独立于模型适配器、扩展包和交互界面；权限、任务归属、路径隔离与取消均在运行时代码中强制执行，不依赖提示词。
-
-推荐的开发与提交前验证顺序：
-
-1. 每个实现阶段完成后运行 `yarn typecheck`。
-2. 在 `tests/` 下补充或更新针对新行为与关键失败路径的聚焦测试。
-3. 提交前依次执行格式化、静态检查与全量测试：
-
-```bash
-yarn format
-yarn lint
-yarn format:check
-yarn test
-```
-
-4. 如架构、命令、包结构或配置有变更，同步更新 `README.md` 与 `README.zh-CN.md`，并使用 Commitizen 校验提交信息（`cz check --message "<message>"`）。
+编码规范（函数式工厂、扁平控制流、单文件 ≤300 行、完整文档注释与 Commitizen 提交校验）见 [AGENTS.md](AGENTS.md) 与 [eslint.config.mjs](eslint.config.mjs)。
 
 ## 开源协议
 

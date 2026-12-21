@@ -42,7 +42,7 @@ and prevent late messages from reviving terminal tasks.
 
 ### 12.1 Scheduling
 
-The CLI isolates kernel and worker decisions in separate Node.js processes.
+The daemon and CLI isolate kernel and worker decisions in separate Node.js processes.
 The [shared worker pool](worker-and-container-sharing.md) rotates across ready
 kernel families. The asynchronous scheduler manages pending tasks, concurrent
 inference, provider limits, worker availability, tool execution, permission requests, lock
@@ -51,8 +51,8 @@ capacity.
 
 Task cancellation propagates via `AbortSignal`. Drain active operations and child
 tasks before releasing task locks. With persistence enabled, private journals and
-checkpoints support `session.resume`. The planned [daemon supervision protocol](agents.md#21-process-model-and-crash-recovery)
-extends cancellation and recovery to external processes.
+checkpoints support `session.resume`. The [daemon supervision protocol](agents.md#21-process-model-and-crash-recovery)
+extends cancellation, sandbox teardown and recovery across managed processes.
 
 ### 12.2 Runtime limits
 

@@ -28,7 +28,7 @@ project references. Each package exposes its public API through `index.ts`.
 | `mixia-config` | `packages/core/mixia-config` | Runtime configuration loading, TOML decoding/validation, worker/skill discovery and the authorized `config.global` pack. |
 | `mixia-fs` | `packages/packs/mixia-fs` | `tools` contains file operations, locks and asset verification. |
 | `mixia-share` | `packages/packs/mixia-share` | `transfer` determines the direction and permissions for cross-workspace transfers. |
-| `mixia-sandbox` | `packages/packs/mixia-sandbox` | Docker-backed Bash, Python and Node.js sandbox execution, slot/kernel container lifecycle, write-scope mount enforcement, quarantine ledger and pre-spawn orphan reconciler. |
+| `mixia-sandbox` | `packages/packs/mixia-sandbox` | Docker-backed Bash, Python and Node.js sandbox execution with direct Unix-socket transport, Linux `rslave` live RO/RW mount switching, portable recreation fallback, quarantine ledger and orphan reconciler. |
 | `mixia-openai` | `packages/providers/mixia-openai` | `provider` converts model requests, validates responses and reports usage. |
 | `mixia-cli` | `packages/apps/mixia-cli` | Lean headless JSON-RPC 2.0 core stdio server (`mixia-rpc`), process lease and API method wiring. |
 | `mixia-daemon` | `packages/apps/mixia-daemon` | Local management (`init`, `run`, `status`, `restart`, `stop`), `daemon.toml`, bearer auth, core version registry/switcher, process supervision, crash recovery and multi-client HTTP + WebSocket gateway. |
@@ -40,10 +40,11 @@ through [core contracts](../packages/core/mixia-core/contracts.ts).
 
 ## 15. Implementation roadmap
 
-**Status on 2026-12-17.** Phases 1–5 passed local checks. Phases 6–7 are implemented
-and exercised with scripted provider responses. Live acceptance is open. Phase 8 is
-partially implemented. The original acceptance criteria below describe what each
-phase must demonstrate.
+**Status on 2026-12-21.** Phases 1–5 and Phase 9 steps 9.0–9.6 (including the
+persistent `mixia-runtime` Docker container, direct Unix-socket transport and Linux
+`rslave` live RO/RW mounts) are implemented and verified. Phases 6–7 are exercised
+with scripted provider responses; live model acceptance is open. Phase 8 and Phase 9
+steps 9.7–9.8 remain in progress.
 
 ### Phase 1 — Foundation
 
@@ -140,7 +141,7 @@ and [write scopes](design/access.md#10-file-locking).
 | 9.2 | **Done.** Injected typed execution lifecycle hooks (`ExecutionLifecycleHooks`, `ContainerOwnerKey`, non-parkable execution guards and workspace-replace invalidation) into `mixia-core`, verified with fake adapters. |
 | 9.3 | **Done.** Extracted `mixia-rpc` with capability negotiation (`rpc.hello`), bounded bidirectional calls, deadlines, `rpc.cancel`, backpressure and backwards compatibility for existing clients. |
 | 9.4 | **Done.** Built `mixia-daemon` with home initialization (`init`), supervision, heartbeats, backoff/circuit breaker, reconcilers, interrupted-session recovery without side-effect replay, version registry/switching with rollback, transport environment filtering and authenticated multi-client HTTP + WebSocket gateway. |
-| 9.5 | **Done.** Added `mixia-sandbox` with Bash, read-only workspace defaults, protected `WORKSPACE.md` / `workspace-config.toml`, atomic `lock_scopes` submounts, kernel read-only sandboxes, merge mount invalidation, descendant termination, quarantine and pre-spawn Docker reconciliation. |
+| 9.5 | **Done.** Added `mixia-sandbox` with Bash, read-only workspace defaults, protected `WORKSPACE.md` / `workspace-config.toml`, atomic `lock_scopes`, kernel read-only sandboxes, direct Docker Unix-socket transport, Linux `rslave` live RO/RW mounts, containerized `mixia-runtime`, merge invalidation, descendant termination, quarantine and orphan reconciliation. |
 | 9.6 | **Done.** Added Python (`sandbox.python`) and Node.js (`sandbox.node`) alongside Bash with independent image, resource and network policies and strict compatibility fingerprinting preventing incompatible container sharing. |
 | 9.7 | Introduce Git worktrees. Preserve uncommitted changes, lineage, protected files and merge conflict semantics. |
 | 9.8 | Broker host operations through `mixia-host` with explicit grants, cancellation and audit records. |
@@ -292,8 +293,8 @@ Any graphical views belong in a separate client.
 
 ### 4. Continue phase 9
 
-The design and filesystem steps (9.0–9.1) cover trusted tools and host mutations.
-Next implement execution contracts, RPC and the separate daemon in roadmap order.
-Complete the live MVP baseline before introducing containers. Keep execution scopes
-in issue #2 open until sandbox enforcement passes. Defer dynamic Linux mounts and
-pack hot reload until portable container recreation has been verified.
+Steps 9.0–9.6 (execution contracts, `mixia-rpc`, `mixia-daemon`, `mixia-sandbox`
+with direct Docker socket transport, Linux `rslave` live mount switching and the
+containerized `mixia-runtime` packaging) are complete and benchmarked. Next steps
+are Git worktrees (9.7), the privileged host broker `mixia-host` (9.8), live model
+acceptance of the website MVP, and optional pack hot reload.

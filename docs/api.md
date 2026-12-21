@@ -18,9 +18,10 @@ all workspaces, grant abilities and resume saved sessions in this home. Keep the
 streams private. The process opens no network listener. Use a separate `MIXIA_HOME`
 for each trust boundary.
 
-[`mixia-daemon`](daemon.md) supervises this interface over `mixia-rpc` stdio, using
-`rpc.hello`, `server.heartbeat`, `server.drain` and `session.resume`. Standalone trusted
-local clients can also connect directly without running the daemon.
+[`mixia-daemon`](daemon.md) hosts `mixia-core` directly by default and also supports
+supervising `mixia-cli` as an external target over `mixia-rpc` stdio using `rpc.hello`,
+`server.heartbeat`, `server.drain` and `session.resume`. Standalone trusted local
+clients can also connect directly without running the daemon.
 
 ## Messages
 
@@ -65,7 +66,7 @@ inside strings must be escaped. There are no prompts, banners or slash commands.
 | `-32601` | `UNKNOWN_METHOD` | Unregistered method name |
 | `-32602` | `INVALID` | Invalid or positional method parameters |
 | `-32603` | `INTERNAL` | Unexpected internal failure |
-| `-32000` | `CONFIG` / `PROVIDER` / other | Generic runtime error |
+| `-32000` | `CONFIG` / `PROVIDER` / `SANDBOX_DOCKER` / `SANDBOX_MOUNT` / other | Generic runtime or sandbox error |
 | `-32001` | `NOT_FOUND` | Missing task, session, permission request or resource |
 | `-32002` | `DENIED` | Insufficient permission or ownership violation |
 | `-32003` | `CONFLICT` | Optimistic revision conflict |

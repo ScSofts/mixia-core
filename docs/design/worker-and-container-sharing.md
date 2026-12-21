@@ -123,31 +123,39 @@ hardened container flags (`--init`, `--read-only`, `--cap-drop=ALL`,
 `--security-opt=no-new-privileges:true`, `--user 65532:65532`, `--network none`,
 `--tmpfs /tmp`, `--tmpfs /scratch`).
 
-| Mode / Path | Warm reuse (same mode) | Switch RO → RW | Switch RW → RO |
-|---|---|---|---|
-| **Current `SandboxManager.run`** (Windows Node → `wsl.exe docker`, 5 rounds) | `634 ms` (`547–797 ms`) | `1694 ms` (`1561–2075 ms`) | `1634 ms` (`1517–1704 ms`) |
-| **Portable container recreation** (native WSL2 `docker` CLI, 5 rounds) | `312 ms` (`287–357 ms`) | `1363 ms` (`832–2627 ms`) | `1409 ms` (`841–3434 ms`) |
-| **Live Linux `rslave` mount propagation** (native WSL2 prototype, 10 rounds, no restart) | `312 ms` (`287–357 ms`) | `305 ms` (`280–341 ms`) | `304 ms` (`281–327 ms`) |
+| Mode / Architecture | Cold start | Warm reuse | Switch RO → RW | Swap RW(a) → RW(b) | Switch RW → RO |
+|---|---|---|---|---|---|
+| **Windows Node → `wsl.exe docker` CLI + recreate** (5 rounds) | `1097 ms` | `634 ms` | `1694 ms` | — | `1634 ms` |
+| **Native WSL2 `docker` CLI + recreate** (5 rounds) | `424 ms` | `312 ms` | `1363 ms` | — | `1409 ms` |
+| **`mixia-runtime` container (`socket` + `recreate`)** (10 rounds) | `252 ms` | `59.7 ms` | `392.3 ms` | `376.5 ms` | `384.7 ms` |
+| **`mixia-runtime` container (`socket` + `rslave`)** (10 rounds) | `288 ms` | `58.8 ms` | **`62.7 ms`** (`56.8–70.3 ms`) | **`63.4 ms`** (`58.5–70.9 ms`) | **`61.8 ms`** (`56.9–72.5 ms`) |
 
-- **Pure host mount toggle (`rslave` prototype):** `mount --bind` (RO → RW) averaged
-  **`1.7 ms`** (`1.4–2.2 ms`) and `umount` (RW → RO) averaged **`1.8 ms`**
-  (`1.5–2.0 ms`), making end-to-end RO ↔ RW switching ~4.5× faster than recreation
-  and indistinguishable from warm reuse while keeping the same container and PID 1.
-- **Container recreation phase breakdown (native WSL2 avg):** `docker kill`
-  `253 ms`, `docker rm -f` `153 ms`, `docker create` `391 ms`, `docker start`
-  `355 ms`, `docker exec` `135 ms`, `docker top` `99 ms` (Windows → `wsl.exe` adds
-  ~100 ms per CLI spawn).
-- **Verified `rslave` invariants and caveats:**
-  - Host-side `mount --bind` / `umount` on a `shared` read-only staging mount
-    propagates into an unprivileged `bind-propagation=rslave` container immediately
-    while `--cap-drop=ALL` and `no-new-privileges` still block in-container remounts
-    and keep `WORKSPACE.md` read-only.
+- **Production speedup (`mixia-runtime` container):** Running `mixia-daemon` inside
+  the persistent Linux `mixia-runtime` container (`transport = "auto"` → Unix socket
+  `/var/run/docker.sock`, `mount_mode = "auto"` → Linux `rslave`) cuts RO ↔ RW
+  switching from **`1694 ms` → `62.7 ms` (~27× faster)** vs. Windows→WSL2 CLI
+  recreation, **~22× faster** vs. native Linux CLI recreation, and **~6.3× faster**
+  vs. Docker-socket container recreation, adding only **~3–4 ms** over warm same-mode
+  reuse while keeping the exact same sibling container and PID 1.
+- **Pure host mount toggle:** `mount --bind` (RO → RW) averaged **`1.7 ms`**
+  (`1.4–2.2 ms`) and `umount` (RW → RO) averaged **`1.8 ms`** (`1.5–2.0 ms`).
+- **Verified `rslave` security invariants and caveats:**
+  - Because Linux `MS_REMOUNT | MS_BIND | MS_RDONLY` does not propagate across
+    shared peer groups, the sibling container's `/workspace` bind mount itself MUST
+    set `ReadOnly: true` alongside `BindOptions.Propagation = "rslave"`. New `rw`
+    submounts bound under `<dataDir>/.sandbox-mounts/<owner>/<scope>` then propagate
+    into `/workspace/<scope>` as writable while `/workspace` and `WORKSPACE.md`
+    remain kernel-enforced read-only regardless of file ownership.
   - A stray background process holding a working directory or open descriptor inside
     a writable scope causes `umount` to fail with `EBUSY` (`target is busy`) and
-    raises `docker top` above the idle ceiling (`> 2`). Any future Linux `rslave`
-    fast path must retain `hasStrayDescendants` and fall back to container teardown
-    on `EBUSY`, timeout or abort before releasing write locks.
-  - Live `rslave` mounts require host Linux `CAP_SYS_ADMIN` and only switch
+    raises `docker top` above the idle ceiling (`> 2`). `mixia-sandbox` retains
+    `hasStrayDescendants` and falls back to container teardown + stage unmount on
+    `EBUSY`, timeout or abort before releasing write locks.
+  - `onSlotRelease(slot, 'idle')` unmounts writable scopes in place and keeps the
+    warm container in read-only mode until `container_idle_ms` expires (destroying
+    immediately if `umount` fails).
+  - Live `rslave` mounts require host Linux `CAP_SYS_ADMIN` (plus an `rshared`
+    volume mount when `mixia-daemon` runs inside Docker) and only switch
     `lock_scopes`; toolchain/image, network or resource-cap changes still recreate
     the container. On native Linux ext4 workspaces, `sandbox.user` must align with
     host `uid:gid` (or scope directory ownership) so UID `65532:65532` can write.
