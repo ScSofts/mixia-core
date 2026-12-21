@@ -1,5 +1,6 @@
-import { chown, lstat, readdir } from 'node:fs/promises'
+import { constants, lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { check } from 'mixia-core'
 import type { ResolvedScope } from './scopes.js'
 
 /** Fallback unprivileged container uid:gid used on Windows or when the host process runs as root. */
@@ -14,6 +15,12 @@ export interface HostIdentity {
 
 /** Parsed numeric POSIX user and group identifiers for ownership alignment. */
 export interface NumericUser {
+    readonly uid: number
+    readonly gid: number
+}
+
+interface OwnershipTarget {
+    readonly path: string
     readonly uid: number
     readonly gid: number
 }
@@ -53,38 +60,73 @@ export function resolveContainerUser(configured: string, host: HostIdentity = pr
     return DEFAULT_UNPRIVILEGED_USER
 }
 
-/** Recursively align one validated writable scope tree to `target` without following symlinks. */
-async function alignTreeOwnership(path: string, target: NumericUser): Promise<void> {
+/**
+ * Recursively validate one writable scope tree before any ownership mutation.
+ * Skips symlinks and rejects any hard-linked regular file (`nlink > 1`) so an in-scope link
+ * can never re-own or expose an inode outside the authorized scope.
+ */
+async function collectScopeTargets(path: string): Promise<OwnershipTarget[]> {
     const info = await lstat(path)
     if (info.isSymbolicLink()) {
-        return
+        return []
     }
-    if (info.uid !== target.uid || info.gid !== target.gid) {
-        await chown(path, target.uid, target.gid)
+    if (info.isFile()) {
+        check(
+            info.nlink <= 1,
+            'Hard-linked file is not permitted inside writable lock_scope: ' + path,
+            'DENIED',
+        )
+        return [{ path, uid: info.uid, gid: info.gid }]
     }
     if (!info.isDirectory()) {
-        return
+        return []
     }
     const entries = await readdir(path)
-    await Promise.all(entries.map((name) => alignTreeOwnership(join(path, name), target)))
+    const children = await Promise.all(entries.map((name) => collectScopeTargets(join(path, name))))
+    return [{ path, uid: info.uid, gid: info.gid }, ...children.flat()]
+}
+
+/** Update ownership on one open file descriptor after verifying `O_NOFOLLOW` and `nlink <= 1`. */
+async function chownNoFollow(target: OwnershipTarget, numeric: NumericUser): Promise<void> {
+    if (target.uid === numeric.uid && target.gid === numeric.gid) {
+        return
+    }
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
+    const handle = await open(target.path, flags)
+    try {
+        const info = await handle.stat()
+        check(
+            !info.isFile() || info.nlink <= 1,
+            'Hard-linked file is not permitted inside writable lock_scope: ' + target.path,
+            'DENIED',
+        )
+        await handle.chown(numeric.uid, numeric.gid)
+    } finally {
+        await handle.close()
+    }
 }
 
 /**
- * When the daemon runs as POSIX root (`uid === 0`, e.g., inside `mixia-runtime` or WSL2 root),
- * align validated writable `lock_scopes` directories to the unprivileged container `uid:gid`
- * so sandboxed worker writes succeed without ever running containers as root.
+ * Validate all writable `lock_scopes` against hard-linked files before any mutation, and when
+ * running as POSIX root (`uid === 0`), align scope ownership to the unprivileged container `uid:gid`
+ * using `O_NOFOLLOW` descriptor-based `fchown` so containers never run as root or touch external inodes.
  */
 export async function ensureWritableScopeOwnership(
     scopes: readonly ResolvedScope[],
     resolvedUser: string,
     host: HostIdentity = process,
 ): Promise<void> {
-    if (scopes.length === 0 || host.platform === 'win32' || host.getuid?.() !== 0) {
+    if (scopes.length === 0) {
+        return
+    }
+    const groups = await Promise.all(scopes.map((scope) => collectScopeTargets(scope.hostPath)))
+    const targets = groups.flat()
+    if (host.platform === 'win32' || host.getuid?.() !== 0) {
         return
     }
     const numeric = parseNumericUser(resolvedUser)
     if (!numeric) {
         return
     }
-    await Promise.all(scopes.map((scope) => alignTreeOwnership(scope.hostPath, numeric)))
+    await Promise.all(targets.map((target) => chownNoFollow(target, numeric)))
 }

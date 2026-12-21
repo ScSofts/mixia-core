@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createStorage } from 'mixia-core'
 import {
@@ -10,6 +10,7 @@ import {
     collapseScopes,
     DEFAULT_UNPRIVILEGED_USER,
     defaultSandboxConfig,
+    ensureWritableScopeOwnership,
     fingerprintContainer,
     hashHomeDirectory,
     parseNumericUser,
@@ -244,4 +245,39 @@ test('resolveContainerUser aligns non-root POSIX hosts and never runs containers
     assert.deepEqual(parseNumericUser('65532:65532'), { uid: 65532, gid: 65532 })
     assert.equal(parseNumericUser('0:0'), undefined)
     assert.equal(parseNumericUser('nobody:nogroup'), undefined)
+})
+
+test('ensureWritableScopeOwnership rejects hard-linked files before modifying any ownership', async (t) => {
+    const dir = temporaryDirectory(t)
+    const outside = join(dir, 'outside.txt')
+    const scopeDir = join(dir, 'work')
+    const regular = join(scopeDir, 'a-regular.txt')
+    const hardlink = join(scopeDir, 'z-linked.txt')
+    await mkdir(scopeDir, { recursive: true })
+    await writeFile(outside, 'secret outside scope\n')
+    await writeFile(regular, 'normal file inside scope\n')
+    await link(outside, hardlink)
+
+    const outsideBefore = await lstat(outside)
+    const regularBefore = await lstat(regular)
+    const scopeBefore = await lstat(scopeDir)
+
+    await assert.rejects(
+        () =>
+            ensureWritableScopeOwnership(
+                [{ scope: 'work', hostPath: scopeDir, containerPath: '/workspace/work' }],
+                DEFAULT_UNPRIVILEGED_USER,
+            ),
+        (error) => error.code === 'DENIED',
+    )
+
+    const outsideAfter = await lstat(outside)
+    const regularAfter = await lstat(regular)
+    const scopeAfter = await lstat(scopeDir)
+    assert.equal(outsideAfter.uid, outsideBefore.uid)
+    assert.equal(outsideAfter.gid, outsideBefore.gid)
+    assert.equal(regularAfter.uid, regularBefore.uid)
+    assert.equal(regularAfter.gid, regularBefore.gid)
+    assert.equal(scopeAfter.uid, scopeBefore.uid)
+    assert.equal(scopeAfter.gid, scopeBefore.gid)
 })
