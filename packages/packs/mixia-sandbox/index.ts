@@ -5,10 +5,14 @@ export {
     defaultSandboxConfig,
     nodeToolchainSchema,
     pythonToolchainSchema,
+    SANDBOX_MOUNT_MODES,
+    SANDBOX_TRANSPORTS,
     sandboxConfigSchema,
     TOOLCHAIN_NAMES,
     toolchainsSchema,
     type SandboxConfig,
+    type SandboxMountMode,
+    type SandboxTransport,
     type ToolchainName,
     type ToolchainPolicy,
 } from './config/schema.js'
@@ -27,6 +31,8 @@ export {
 export {
     buildContainerSpec,
     fingerprintContainer,
+    fingerprintContainerBase,
+    fingerprintWithScopes,
     formatOwnerKey,
     hashHomeDirectory,
     type ContainerSpec,
@@ -46,7 +52,12 @@ export {
     LABEL_TOOLCHAIN,
     LABEL_WORKSPACE,
     type ExecCommandPlan,
+    type WorkspaceMountOverride,
 } from './docker/args.js'
+/** Expose Docker Engine JSON container payload builders. */
+export { buildCreatePayload, type DockerCreatePayload, type DockerMountPayload } from './docker/payload.js'
+/** Expose shared bounded output buffers and Docker stream demultiplexing helpers. */
+export { createBoundedBuffer, createDockerStreamDemuxer, type BoundedBuffer } from './docker/mux.js'
 /** Expose the Docker CLI transport interface and default client factory. */
 export {
     createDockerCliClient,
@@ -55,6 +66,27 @@ export {
     type DockerExecResult,
     type ListedContainer,
 } from './docker/client.js'
+/** Expose the direct Docker Engine Unix-socket transport and automatic transport factory. */
+export { createDockerSocketClient } from './docker/socket.js'
+/** Expose automatic Docker Engine transport selection across Unix sockets and CLI. */
+export { createDockerClient, resolveDockerSocketPath } from './docker/factory.js'
+/** Expose live Linux rslave mount controller contracts and path mapping helpers. */
+export {
+    mapHostPath,
+    stageDirForOwner,
+    stageRootDir,
+    type MountController,
+    type PreparedStage,
+} from './mount/controller.js'
+/** Expose Linux host rslave bind-mount implementation and capability probing. */
+export {
+    createLinuxRslaveMountController,
+    isBusyMountError,
+    listActiveMountsUnder,
+    probeLinuxRslaveSupport,
+    resolveMountController,
+    type LinuxRslaveMountOptions,
+} from './mount/rslave.js'
 /** Expose quarantine tracking, container lifecycle management and the host SandboxManager. */
 export {
     createQuarantineLedger,

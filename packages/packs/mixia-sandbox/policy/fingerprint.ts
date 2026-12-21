@@ -68,11 +68,12 @@ export function buildContainerSpec(input: {
 }
 
 /**
- * Compute a deterministic compatibility digest for container reuse checks.
- * Any change to ownership, assignment, workspace, mount epoch, toolchain, image,
- * network policy, resource caps or writable scopes produces a distinct fingerprint.
+ * Compute a deterministic base compatibility digest excluding writable lock scopes.
+ * Used by Linux rslave live mounts to reuse a container across RO/RW scope changes
+ * while still forcing recreation on owner, assignment, workspace, epoch, toolchain,
+ * image, user, network or resource-cap changes.
  */
-export function fingerprintContainer(spec: ContainerSpec): string {
+export function fingerprintContainerBase(spec: ContainerSpec): string {
     const payload = JSON.stringify({
         ownerKey: spec.ownerKey,
         assignment: spec.assignment,
@@ -87,7 +88,23 @@ export function fingerprintContainer(spec: ContainerSpec): string {
         cpus: spec.cpus,
         pidsLimit: spec.pidsLimit,
         tmpfsMb: spec.tmpfsMb,
-        scopes: spec.scopes.map((item) => item.scope),
     })
     return createHash('sha256').update(payload).digest('hex')
+}
+
+/** Combine a base container digest with canonical scope names into a full compatibility digest. */
+export function fingerprintWithScopes(baseFingerprint: string, scopes: readonly string[]): string {
+    return createHash('sha256').update(JSON.stringify({ baseFingerprint, scopes })).digest('hex')
+}
+
+/**
+ * Compute a deterministic compatibility digest for container reuse checks.
+ * Any change to ownership, assignment, workspace, mount epoch, toolchain, image,
+ * network policy, resource caps or writable scopes produces a distinct fingerprint.
+ */
+export function fingerprintContainer(spec: ContainerSpec): string {
+    return fingerprintWithScopes(
+        fingerprintContainerBase(spec),
+        spec.scopes.map((item) => item.scope),
+    )
 }

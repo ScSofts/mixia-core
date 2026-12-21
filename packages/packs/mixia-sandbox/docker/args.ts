@@ -28,10 +28,17 @@ function mountOption(key: string, value: string): string {
     return `"${entry.replaceAll('"', '""')}"`
 }
 
+/** Optional host-staged rslave mount replacing direct workspace and scope bind mounts. */
+export interface WorkspaceMountOverride {
+    readonly source: string
+    readonly propagation: 'rslave'
+}
+
 /** Build one Docker --mount bind specification for a workspace or writable scope directory. */
-function bindMountArg(source: string, target: string, readonly: boolean): string {
+function bindMountArg(source: string, target: string, readonly: boolean, propagation?: 'rslave'): string {
     const base = `type=bind,${mountOption('source', source)},${mountOption('target', target)}`
-    return readonly ? `${base},readonly` : base
+    const withRo = readonly ? `${base},readonly` : base
+    return propagation ? `${withRo},bind-propagation=${propagation}` : withRo
 }
 
 /** Build the ownership labels attached to every sandbox container for reconciliation. */
@@ -60,12 +67,25 @@ function scopeMountArgs(scopes: readonly ResolvedScope[]): string[] {
     return scopes.flatMap((item) => ['--mount', bindMountArg(item.hostPath, item.containerPath, false)])
 }
 
+/** Build the workspace and writable scope --mount CLI arguments for either recreate or rslave mode. */
+function workspaceMountArgs(spec: ContainerSpec, mountOverride?: WorkspaceMountOverride): string[] {
+    if (mountOverride) {
+        return ['--mount', bindMountArg(mountOverride.source, '/workspace', true, mountOverride.propagation)]
+    }
+    return ['--mount', bindMountArg(spec.workspaceRoot, '/workspace', true), ...scopeMountArgs(spec.scopes)]
+}
+
 /**
  * Construct hardened `docker create` arguments for one sandbox container.
  * Runs unprivileged with read-only rootfs, dropped capabilities, bounded tmpfs scratch,
  * disabled swap, PID/CPU/memory caps, zero host env and read-only /workspace by default.
  */
-export function buildCreateArgs(spec: ContainerSpec, homeHash: string, instanceId: string): string[] {
+export function buildCreateArgs(
+    spec: ContainerSpec,
+    homeHash: string,
+    instanceId: string,
+    mountOverride?: WorkspaceMountOverride,
+): string[] {
     const labels = buildContainerLabels(spec, homeHash, instanceId)
     return [
         'create',
@@ -100,9 +120,7 @@ export function buildCreateArgs(spec: ContainerSpec, homeHash: string, instanceI
         '-w',
         '/workspace',
         ...labelArgs(labels),
-        '--mount',
-        bindMountArg(spec.workspaceRoot, '/workspace', true),
-        ...scopeMountArgs(spec.scopes),
+        ...workspaceMountArgs(spec, mountOverride),
         spec.image,
         'sleep',
         'infinity',

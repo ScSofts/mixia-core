@@ -1,21 +1,28 @@
-import {
-    runtimeError,
-    type ContainerOwnerKey,
-    type LogSink,
-    type SandboxContainerInfo,
-    type SlotReleaseReason,
-} from 'mixia-core'
+import { runtimeError, type ContainerOwnerKey, type LogSink, type SlotReleaseReason } from 'mixia-core'
 import type { SandboxConfig } from '../config/schema.js'
-import { buildCreateArgs, buildExecArgs, type ExecCommandPlan } from '../docker/args.js'
+import { buildExecArgs, type ExecCommandPlan } from '../docker/args.js'
 import type { DockerClient, DockerExecResult } from '../docker/client.js'
-import { fingerprintContainer, formatOwnerKey, type ContainerSpec } from '../policy/fingerprint.js'
+import type { MountController } from '../mount/controller.js'
+import {
+    fingerprintContainerBase,
+    fingerprintWithScopes,
+    formatOwnerKey,
+    type ContainerSpec,
+} from '../policy/fingerprint.js'
+import {
+    clearLiveContainerScopes,
+    provisionManagedContainer,
+    syncLiveContainerScopes,
+    teardownManagedContainer,
+} from './provision.js'
 import type { QuarantineLedger } from './quarantine.js'
 import {
     createOwnerSerializer,
     describeOwnerContainer,
+    failWithQuarantine,
     hasStrayDescendants,
+    listActiveContainers,
     logSandbox,
-    terminateContainer,
     type ManagedContainer,
 } from './teardown.js'
 
@@ -33,7 +40,9 @@ export interface LifecycleExecRequest {
 /** Dependencies required to coordinate slot- and kernel-bound container lifecycles. */
 export interface LifecycleDeps {
     readonly config: SandboxConfig
+    readonly dataDir: string
     readonly docker: DockerClient
+    readonly mount?: MountController | (() => Promise<MountController | undefined>)
     readonly quarantine: QuarantineLedger
     readonly homeHash: string
     readonly instanceId: string
@@ -42,13 +51,28 @@ export interface LifecycleDeps {
 
 /**
  * Manage one Docker container per occupied worker slot and one read-only container
- * per active kernel task, enforcing fingerprint compatibility, descendant cleanup,
- * workspace merge invalidation and quarantine on failed teardown.
+ * per active kernel task, supporting live Linux rslave scope switches alongside
+ * portable recreation, descendant cleanup, merge invalidation and quarantine.
  */
 export function createContainerLifecycle(deps: LifecycleDeps) {
     const containers = new Map<string, ManagedContainer>()
     const epochs = new Map<string, number>()
     const serializeOwner = createOwnerSerializer()
+    let mountPromise: Promise<MountController | undefined> | undefined
+
+    /** Resolve and cache the active MountController (undefined when using portable recreation). */
+    function resolveMount(): Promise<MountController | undefined> {
+        if (!deps.mount) {
+            return Promise.resolve(undefined)
+        }
+        if (typeof deps.mount !== 'function') {
+            return Promise.resolve(deps.mount)
+        }
+        if (!mountPromise) {
+            mountPromise = deps.mount()
+        }
+        return mountPromise
+    }
 
     /** Return the current mount epoch for a workspace, bumped on every merge directory swap. */
     function workspaceEpoch(workspaceId: string): number {
@@ -60,25 +84,13 @@ export function createContainerLifecycle(deps: LifecycleDeps) {
         clearTimeout(record.idleTimer)
         record.idleTimer = undefined
         record.state = 'stopping'
-        const outcome = await terminateContainer(deps.docker, record.id, deps.config.cleanup_timeout_ms)
+        const mount = await resolveMount()
+        const outcome = await teardownManagedContainer(deps, mount, record)
         if (containers.get(record.ownerKey) === record) {
             containers.delete(record.ownerKey)
         }
         if (!outcome.ok) {
-            deps.quarantine.add({
-                ownerKey: record.ownerKey,
-                containerId: record.id,
-                workspaceId: record.workspaceId,
-                scopes: record.scopes,
-                reason: `${reason}: ${outcome.reason}`,
-            })
-            logSandbox(deps.onLog, 'error', 'Container cleanup failed; slot quarantined', {
-                owner: record.ownerKey,
-                container_id: record.id,
-                workspace_id: record.workspaceId,
-                reason: outcome.reason,
-            })
-            throw runtimeError('LOCKED', 'Sandbox cleanup uncertain; slot quarantined pending reconciliation')
+            failWithQuarantine(deps.quarantine, deps.onLog, record, reason, outcome.reason)
         }
         logSandbox(deps.onLog, 'debug', 'Destroyed sandbox container', {
             owner: record.ownerKey,
@@ -98,42 +110,23 @@ export function createContainerLifecycle(deps: LifecycleDeps) {
         })
     }
 
-    /** Create and start a fresh hardened container for the given specification. */
-    async function createFresh(
-        tid: string,
+    /** Attempt an in-place Linux rslave scope switch on a running compatible container. */
+    async function tryLiveScopeSync(
+        existing: ManagedContainer,
+        mount: MountController,
         spec: ContainerSpec,
         fingerprint: string,
-    ): Promise<ManagedContainer> {
-        const args = buildCreateArgs(spec, deps.homeHash, deps.instanceId)
-        const id = await deps.docker.create(args, undefined)
-        try {
-            await deps.docker.start(id, undefined)
-        } catch (error) {
-            await terminateContainer(deps.docker, id, deps.config.cleanup_timeout_ms)
-            throw error
+    ): Promise<boolean> {
+        if (await syncLiveContainerScopes(deps, mount, existing, spec, fingerprint)) {
+            return true
         }
-        const record: ManagedContainer = {
-            id,
-            ownerKey: spec.ownerKey,
-            tid,
-            workspaceId: spec.workspaceId,
-            toolchain: spec.toolchain,
-            fingerprint,
-            scopes: spec.scopes.map((item) => item.scope),
-            state: 'running',
+        if (existing.stage) {
+            await destroyRecord(existing, 'mount_sync_failed')
         }
-        containers.set(spec.ownerKey, record)
-        logSandbox(deps.onLog, 'info', 'Started sandbox container', {
-            owner: spec.ownerKey,
-            container_id: id,
-            workspace_id: spec.workspaceId,
-            toolchain: spec.toolchain,
-            read_only: record.scopes.length === 0,
-        })
-        return record
+        return false
     }
 
-    /** Reuse a compatible running container or recreate it when the fingerprint differs. */
+    /** Reuse a compatible running container, live-switch rslave scopes, or recreate cleanly. */
     async function ensureContainer(tid: string, spec: ContainerSpec): Promise<ManagedContainer> {
         const scopes = spec.scopes.map((item) => item.scope)
         if (deps.quarantine.isOwnerQuarantined(spec.ownerKey)) {
@@ -142,21 +135,40 @@ export function createContainerLifecycle(deps: LifecycleDeps) {
         if (deps.quarantine.hasConflictingScope(spec.workspaceId, scopes)) {
             throw runtimeError('LOCKED', 'Requested write scope is quarantined pending reconciliation')
         }
-        const fingerprint = fingerprintContainer(spec)
+        const baseFingerprint = fingerprintContainerBase(spec)
+        const fingerprint = fingerprintWithScopes(baseFingerprint, scopes)
+        const mount = await resolveMount()
         const existing = containers.get(spec.ownerKey)
-        if (
-            existing &&
-            existing.fingerprint === fingerprint &&
-            (await deps.docker.inspectRunning(existing.id))
-        ) {
+        const running = existing ? await deps.docker.inspectRunning(existing.id) : false
+        if (existing && running && existing.fingerprint === fingerprint) {
             clearTimeout(existing.idleTimer)
             existing.idleTimer = undefined
             return existing
         }
-        if (existing) {
+        const canLiveSync = Boolean(
+            existing && running && mount && existing.baseFingerprint === baseFingerprint,
+        )
+        if (
+            canLiveSync &&
+            existing &&
+            mount &&
+            (await tryLiveScopeSync(existing, mount, spec, fingerprint))
+        ) {
+            return existing
+        }
+        if (existing && containers.get(spec.ownerKey) === existing) {
             await destroyRecord(existing, 'policy_or_assignment_changed')
         }
-        return createFresh(tid, spec, fingerprint)
+        const created = await provisionManagedContainer({
+            deps,
+            mount,
+            tid,
+            spec,
+            fingerprint,
+            baseFingerprint,
+        })
+        containers.set(spec.ownerKey, created)
+        return created
     }
 
     /** Clean up after one exec call, escalating to container destruction on abort, timeout or stray PIDs. */
@@ -178,6 +190,9 @@ export function createContainerLifecycle(deps: LifecycleDeps) {
             const args = buildExecArgs(record.id, request.cwd, request.plan)
             const result = await deps.docker.exec({
                 args,
+                containerId: record.id,
+                cwd: request.cwd,
+                argv: request.plan.argv,
                 stdin: request.plan.stdin,
                 timeoutMs: request.timeoutMs,
                 maxOutputBytes: request.maxOutputBytes,
@@ -197,7 +212,16 @@ export function createContainerLifecycle(deps: LifecycleDeps) {
         record.idleTimer.unref()
     }
 
-    /** Destroy writable or retired slot containers immediately and arm idle TTL for read-only idle slots. */
+    /** Revoke writable mounts in place when idling in rslave mode, falling back to teardown on failure. */
+    async function idleWritableRecord(record: ManagedContainer, mount: MountController): Promise<void> {
+        if (await clearLiveContainerScopes(mount, record)) {
+            armIdleTimer(record)
+            return
+        }
+        await destroyRecord(record, 'slot_idle_umount_failed')
+    }
+
+    /** Destroy retired/cancelled slots immediately; revoke writable scopes before idling in rslave mode. */
     function onSlotRelease(slot: number, reason: SlotReleaseReason): Promise<void> {
         const ownerKey = formatOwnerKey({ kind: 'worker', slot })
         return serializeOwner(ownerKey, async () => {
@@ -205,11 +229,20 @@ export function createContainerLifecycle(deps: LifecycleDeps) {
             if (!existing) {
                 return
             }
-            if (reason !== 'idle' || existing.scopes.length > 0) {
+            if (reason !== 'idle') {
                 await destroyRecord(existing, `slot_${reason}`)
                 return
             }
-            armIdleTimer(existing)
+            if (existing.scopes.length === 0) {
+                armIdleTimer(existing)
+                return
+            }
+            const mount = await resolveMount()
+            if (mount && existing.stage) {
+                await idleWritableRecord(existing, mount)
+                return
+            }
+            await destroyRecord(existing, 'slot_idle')
         })
     }
 
@@ -235,17 +268,6 @@ export function createContainerLifecycle(deps: LifecycleDeps) {
         await Promise.all(affected.map((item) => destroyOwner(item.ownerKey, 'workspace_replaced')))
     }
 
-    /** Return non-sensitive snapshots for all live managed containers. */
-    function listActive(): SandboxContainerInfo[] {
-        return [...containers.values()].map((live) => ({
-            id: live.id,
-            toolchain: live.toolchain,
-            state: live.state,
-            read_only: live.scopes.length === 0,
-            quarantined: false,
-        }))
-    }
-
     /** Force-remove all containers owned by this runtime instance on shutdown. */
     async function closeAll(): Promise<void> {
         const keys = [...containers.keys()]
@@ -261,7 +283,8 @@ export function createContainerLifecycle(deps: LifecycleDeps) {
         /** Return non-sensitive container metadata for one worker slot or kernel task. */
         describeOwner: (owner: ContainerOwnerKey) =>
             describeOwnerContainer(owner, containers, deps.quarantine),
-        listActive,
+        /** Return non-sensitive snapshots for all live managed containers. */
+        listActive: () => listActiveContainers(containers),
         closeAll,
     }
 }

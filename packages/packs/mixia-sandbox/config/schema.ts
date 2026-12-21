@@ -58,13 +58,29 @@ export const toolchainsSchema = z.strictObject({
     node: nodeToolchainSchema.default(() => nodeToolchainSchema.parse({})),
 })
 
+/** Supported Docker Engine client transport strategies. */
+export const SANDBOX_TRANSPORTS = ['auto', 'socket', 'cli'] as const
+
+/** Identifies how mixia-sandbox communicates with Docker Engine. */
+export type SandboxTransport = (typeof SANDBOX_TRANSPORTS)[number]
+
+/** Supported writable lock-scope mount strategies. */
+export const SANDBOX_MOUNT_MODES = ['auto', 'rslave', 'recreate'] as const
+
+/** Identifies whether RO/RW scope changes use live Linux rslave mounts or container recreation. */
+export type SandboxMountMode = (typeof SANDBOX_MOUNT_MODES)[number]
+
 /**
  * Validates the root [sandbox] configuration table in daemon.toml.
  * Disabled by default so homes without Docker keep working until explicitly enabled.
  */
 export const sandboxConfigSchema = z.strictObject({
     enabled: z.boolean().default(false),
+    transport: z.enum(SANDBOX_TRANSPORTS).default('auto'),
     docker_bin: nonempty.default('docker'),
+    docker_socket: nonempty.default('/var/run/docker.sock'),
+    mount_mode: z.enum(SANDBOX_MOUNT_MODES).default('auto'),
+    host_data_dir: nonempty.optional(),
     user: userSpec.default('65532:65532'),
     cleanup_timeout_ms: positiveInt.min(1000).max(120_000).default(10_000),
     container_idle_ms: positiveInt.min(1000).max(3_600_000).default(60_000),

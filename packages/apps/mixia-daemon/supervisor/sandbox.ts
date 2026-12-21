@@ -1,6 +1,6 @@
 import type { AbilityPack, ExecutionLifecycleHooks, Storage } from 'mixia-core'
 import {
-    createDockerCliClient,
+    createDockerClient,
     createQuarantineLedger,
     createSandboxManager,
     createSandboxPack,
@@ -39,7 +39,7 @@ export interface DaemonSandboxOptions {
  * active SandboxManager binding across core restarts inside mixia-daemon.
  */
 export function createDaemonSandboxController(options: DaemonSandboxOptions) {
-    const docker = options.docker ?? createDockerCliClient(options.config.docker_bin)
+    const docker = options.docker ?? createDockerClient(options.config)
     const quarantine = createQuarantineLedger(options.onQuarantine)
     let activeManager: SandboxManager | undefined
 

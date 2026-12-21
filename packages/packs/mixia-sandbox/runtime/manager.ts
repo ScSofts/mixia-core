@@ -10,10 +10,14 @@ import {
     type Storage,
 } from 'mixia-core'
 import type { SandboxConfig, ToolchainName } from '../config/schema.js'
-import { buildExecCommand, LABEL_HOME_HASH, LABEL_MANAGED } from '../docker/args.js'
-import { createDockerCliClient, type DockerClient } from '../docker/client.js'
+import { buildExecCommand } from '../docker/args.js'
+import type { DockerClient } from '../docker/client.js'
+import { createDockerClient } from '../docker/factory.js'
+import type { MountController } from '../mount/controller.js'
+import { resolveMountController } from '../mount/rslave.js'
 import { buildContainerSpec, hashHomeDirectory, type SandboxNetworkMode } from '../policy/fingerprint.js'
 import { validateContainerCwd, validateLockScopes, validateWorkspaceScript } from '../policy/scopes.js'
+import { reconcileHomeContainers, type SandboxReconcileSummary } from '../reconcile.js'
 import { createContainerLifecycle } from './lifecycle.js'
 import { createQuarantineLedger, type QuarantineEntry, type QuarantineLedger } from './quarantine.js'
 
@@ -59,12 +63,8 @@ export interface SandboxStatusSnapshot {
     readonly quarantined: QuarantineEntry[]
 }
 
-/** Summary returned after reconciling orphaned or quarantined containers for one Mixia home. */
-export interface SandboxReconcileSummary {
-    readonly cleaned: number
-    readonly cleared_quarantine: number
-    readonly remaining_quarantine: number
-}
+/** Re-export home reconciliation helper and summary type for existing manager consumers. */
+export { reconcileHomeContainers, type SandboxReconcileSummary }
 
 /** Options required to construct a host-owned sandbox manager bound to one Mixia home. */
 export interface SandboxManagerOptions {
@@ -72,6 +72,7 @@ export interface SandboxManagerOptions {
     readonly dataDir: string
     readonly storage: Storage | (() => Storage)
     readonly docker?: DockerClient
+    readonly mount?: MountController
     readonly quarantine?: QuarantineLedger
     readonly instanceId?: string
     readonly onLog?: LogSink
@@ -98,56 +99,21 @@ function assertHostPolicy(config: SandboxConfig, toolchain: ToolchainName, netwo
     return policy
 }
 
-/** Remove all orphaned containers labeled for this Mixia home and clear resolved quarantine entries. */
-export async function reconcileHomeContainers(params: {
-    docker: DockerClient
-    dataDir: string
-    quarantine: QuarantineLedger
-    cleanupTimeoutMs: number
-    onLog?: LogSink
-}): Promise<SandboxReconcileSummary> {
-    const homeHash = hashHomeDirectory(resolve(params.dataDir))
-    const listed = await params.docker.listByLabels(
-        { [LABEL_MANAGED]: 'true', [LABEL_HOME_HASH]: homeHash },
-        params.cleanupTimeoutMs,
-    )
-    let cleaned = 0
-    for (const container of listed) {
-        await params.docker.remove(container.id, true, params.cleanupTimeoutMs)
-        params.quarantine.clearContainer(container.id)
-        cleaned++
-    }
-    const existingIds = new Set(listed.map((item) => item.id))
-    const staleEntries = params.quarantine.list().filter((entry) => !existingIds.has(entry.container_id))
-    staleEntries.forEach((entry) => params.quarantine.clearContainer(entry.container_id))
-    const cleared = staleEntries.length
-    params.onLog?.({
-        time: Date.now(),
-        level: 'info',
-        category: 'daemon',
-        source: 'sandbox',
-        message: 'Reconciled sandbox containers',
-        data: { cleaned, cleared_quarantine: cleared },
-    })
-    return {
-        cleaned,
-        cleared_quarantine: cleared,
-        remaining_quarantine: params.quarantine.list().length,
-    }
-}
-
 /**
  * Assemble the complete host-owned Docker sandbox runtime bound to one Mixia home
  * and workspace storage, supplying execution hooks for mixia-core and tools for packs.
  */
 export function createSandboxManager(options: SandboxManagerOptions) {
-    const docker = options.docker ?? createDockerCliClient(options.config.docker_bin)
+    const docker = options.docker ?? createDockerClient(options.config)
     const quarantine = options.quarantine ?? createQuarantineLedger()
     const homeHash = hashHomeDirectory(resolve(options.dataDir))
     const instanceId = options.instanceId ?? uuid()
+    const mount = options.mount ?? (() => resolveMountController(options.config, options.dataDir))
     const lifecycle = createContainerLifecycle({
         config: options.config,
+        dataDir: options.dataDir,
         docker,
+        mount,
         quarantine,
         homeHash,
         instanceId,
@@ -252,13 +218,14 @@ export function createSandboxManager(options: SandboxManagerOptions) {
         }
     }
 
-    /** Reconcile orphaned containers and stale quarantine entries for this home. */
+    /** Reconcile orphaned containers, stale rslave mounts and quarantine entries for this home. */
     function reconcile() {
         return reconcileHomeContainers({
             docker,
             dataDir: options.dataDir,
             quarantine,
             cleanupTimeoutMs: options.config.cleanup_timeout_ms,
+            mount: options.mount,
             onLog: options.onLog,
         })
     }

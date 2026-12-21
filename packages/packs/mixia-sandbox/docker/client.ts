@@ -1,10 +1,15 @@
 import { execFile, spawn } from 'node:child_process'
 import { runtimeError } from 'mixia-core'
 import { buildLabelFilterArgs } from './args.js'
+import { createBoundedBuffer } from './mux.js'
+import type { DockerCreatePayload } from './payload.js'
 
 /** Parameters for running one command via `docker exec` with bounded streaming capture. */
 export interface DockerExecOptions {
     readonly args: readonly string[]
+    readonly containerId?: string
+    readonly cwd?: string
+    readonly argv?: readonly string[]
     readonly stdin: string
     readonly timeoutMs: number
     readonly maxOutputBytes: number
@@ -37,6 +42,8 @@ export interface DockerClient {
     ping(signal?: AbortSignal): Promise<void>
     /** Create one stopped container from validated CLI arguments and return its full ID. */
     create(args: readonly string[], signal?: AbortSignal): Promise<string>
+    /** Optional fast path creating a container directly from a Docker Engine API JSON payload. */
+    createFromSpec?(payload: DockerCreatePayload, signal?: AbortSignal): Promise<string>
     /** Start an existing container by ID. */
     start(containerId: string, signal?: AbortSignal): Promise<void>
     /** Execute one command inside a running container with bounded stdout/stderr capture. */
@@ -77,38 +84,6 @@ function dockerEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     return Object.fromEntries(
         DOCKER_ENV_KEYS.filter((key) => base[key] !== undefined).map((key) => [key, base[key]]),
     )
-}
-
-/** Accumulate UTF-8 output chunks up to maxBytes while tracking truncation without unbounded RAM growth. */
-function createBoundedBuffer(maxBytes: number) {
-    const chunks: Buffer[] = []
-    let bytes = 0
-    let truncated = false
-
-    /** Append a chunk up to the remaining byte budget and ignore overflow bytes. */
-    function push(chunk: Buffer) {
-        if (bytes >= maxBytes) {
-            truncated = true
-            return
-        }
-        const remaining = maxBytes - bytes
-        if (chunk.length > remaining) {
-            chunks.push(chunk.subarray(0, remaining))
-            bytes = maxBytes
-            truncated = true
-            return
-        }
-        chunks.push(chunk)
-        bytes += chunk.length
-    }
-
-    return {
-        push,
-        /** Report whether any bytes were dropped past the configured cap. */
-        isTruncated: () => truncated,
-        /** Decode collected bytes cleanly as UTF-8 text. */
-        text: () => Buffer.concat(chunks, bytes).toString('utf8'),
-    }
 }
 
 /** Parse Docker's comma-separated `k=v,k2=v2` label format into a record. */

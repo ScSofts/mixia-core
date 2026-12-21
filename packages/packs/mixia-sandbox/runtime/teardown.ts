@@ -1,7 +1,9 @@
-import type { ContainerOwnerKey, LogSink, SandboxContainerInfo } from 'mixia-core'
+import { runtimeError, type ContainerOwnerKey, type LogSink, type SandboxContainerInfo } from 'mixia-core'
 import type { ToolchainName } from '../config/schema.js'
 import type { DockerClient } from '../docker/client.js'
+import type { PreparedStage } from '../mount/controller.js'
 import { formatOwnerKey } from '../policy/fingerprint.js'
+import type { ResolvedScope } from '../policy/scopes.js'
 import type { QuarantineLedger } from './quarantine.js'
 
 /** Internal live state for one managed container bound to a worker slot or kernel task. */
@@ -12,7 +14,10 @@ export interface ManagedContainer {
     workspaceId: string
     toolchain: ToolchainName
     fingerprint: string
+    baseFingerprint: string
     scopes: readonly string[]
+    resolvedScopes: readonly ResolvedScope[]
+    stage?: PreparedStage
     state: 'running' | 'stopping'
     idleTimer?: ReturnType<typeof setTimeout>
 }
@@ -128,4 +133,41 @@ export function describeOwnerContainer(
         read_only: live.scopes.length === 0,
         quarantined: false,
     }
+}
+
+/** Project all active managed containers into non-sensitive public status entries. */
+export function listActiveContainers(
+    containers: ReadonlyMap<string, ManagedContainer>,
+): SandboxContainerInfo[] {
+    return [...containers.values()].map((live) => ({
+        id: live.id,
+        toolchain: live.toolchain,
+        state: live.state,
+        read_only: live.scopes.length === 0,
+        quarantined: false,
+    }))
+}
+
+/** Record an uncertain teardown failure in the quarantine ledger and raise a LOCKED error. */
+export function failWithQuarantine(
+    quarantine: QuarantineLedger,
+    onLog: LogSink | undefined,
+    record: ManagedContainer,
+    reason: string,
+    detail: string,
+): never {
+    quarantine.add({
+        ownerKey: record.ownerKey,
+        containerId: record.id,
+        workspaceId: record.workspaceId,
+        scopes: record.scopes,
+        reason: `${reason}: ${detail}`,
+    })
+    logSandbox(onLog, 'error', 'Container cleanup failed; slot quarantined', {
+        owner: record.ownerKey,
+        container_id: record.id,
+        workspace_id: record.workspaceId,
+        reason: detail,
+    })
+    throw runtimeError('LOCKED', 'Sandbox cleanup uncertain; slot quarantined pending reconciliation')
 }
