@@ -163,5 +163,7 @@ hardened container flags (`--init`, `--read-only`, `--cap-drop=ALL`,
   - Live `rslave` mounts require host Linux `CAP_SYS_ADMIN` (plus an `rshared`
     volume mount when `mixia-daemon` runs inside Docker) and only switch
     `lock_scopes`; toolchain/image, network or resource-cap changes still recreate
-    the container. On native Linux ext4 workspaces, `sandbox.user` must align with
-    host `uid:gid` (or scope directory ownership) so UID `65532:65532` can write.
+    the container. With the default `sandbox.user = "auto"`, non-root POSIX hosts
+    automatically run containers as the host's own unprivileged `uid:gid`, while
+    root-hosted daemons (`mixia-runtime`) keep containers unprivileged at
+    `65532:65532` and align writable `lock_scopes` ownership before execution.

@@ -17,6 +17,7 @@ import type { MountController } from '../mount/controller.js'
 import { resolveMountController } from '../mount/rslave.js'
 import { buildContainerSpec, hashHomeDirectory, type SandboxNetworkMode } from '../policy/fingerprint.js'
 import { validateContainerCwd, validateLockScopes, validateWorkspaceScript } from '../policy/scopes.js'
+import { ensureWritableScopeOwnership } from '../policy/user.js'
 import { reconcileHomeContainers, type SandboxReconcileSummary } from '../reconcile.js'
 import { createContainerLifecycle } from './lifecycle.js'
 import { createQuarantineLedger, type QuarantineEntry, type QuarantineLedger } from './quarantine.js'
@@ -163,6 +164,7 @@ export function createSandboxManager(options: SandboxManagerOptions) {
                 network,
                 scopes,
             })
+            await ensureWritableScopeOwnership(scopes, spec.user)
             const outcome = await lifecycle.execute({
                 tid: request.tid,
                 spec,

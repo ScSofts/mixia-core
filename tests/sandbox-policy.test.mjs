@@ -8,10 +8,13 @@ import {
     buildCreateArgs,
     buildExecCommand,
     collapseScopes,
+    DEFAULT_UNPRIVILEGED_USER,
     defaultSandboxConfig,
     fingerprintContainer,
     hashHomeDirectory,
+    parseNumericUser,
     requiredToolchainGrants,
+    resolveContainerUser,
     sandboxConfigSchema,
     validateContainerCwd,
     validateLockScopes,
@@ -219,4 +222,26 @@ test('buildCreateArgs quotes full key=value CSV fields for mount paths with comm
         ),
     )
     assert(args.includes('type=bind,"source=/data/team,one/proj/dir""quote","target=/workspace/dir""quote"'))
+})
+
+/** Create a stub HostIdentity reporting a fixed Linux uid and gid. */
+function linuxHost(uid, gid) {
+    return {
+        platform: 'linux',
+        /** Return the mocked POSIX user ID. */
+        getuid: () => uid,
+        /** Return the mocked POSIX group ID. */
+        getgid: () => gid,
+    }
+}
+
+test('resolveContainerUser aligns non-root POSIX hosts and never runs containers as root', () => {
+    assert.equal(defaultSandboxConfig().user, 'auto')
+    assert.equal(resolveContainerUser('auto', linuxHost(1000, 1000)), '1000:1000')
+    assert.equal(resolveContainerUser('auto', linuxHost(0, 0)), DEFAULT_UNPRIVILEGED_USER)
+    assert.equal(resolveContainerUser('auto', { platform: 'win32' }), DEFAULT_UNPRIVILEGED_USER)
+    assert.equal(resolveContainerUser('65532:65532', linuxHost(1000, 1000)), '65532:65532')
+    assert.deepEqual(parseNumericUser('65532:65532'), { uid: 65532, gid: 65532 })
+    assert.equal(parseNumericUser('0:0'), undefined)
+    assert.equal(parseNumericUser('nobody:nogroup'), undefined)
 })

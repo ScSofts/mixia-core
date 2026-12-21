@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { ContainerOwnerKey } from 'mixia-core'
 import type { ToolchainName, ToolchainPolicy } from '../config/schema.js'
 import type { ResolvedScope } from './scopes.js'
+import { resolveContainerUser } from './user.js'
 
 /** Network mode enforced on one sandbox container. */
 export type SandboxNetworkMode = 'none' | 'bridge'
@@ -60,7 +61,7 @@ export function buildContainerSpec(input: {
         workspaceEpoch: input.workspaceEpoch,
         toolchain: input.toolchain,
         image: input.policy.image,
-        user: input.user,
+        user: resolveContainerUser(input.user),
         network: input.network,
         memoryMb: input.policy.memory_mb,
         cpus: input.policy.cpus,

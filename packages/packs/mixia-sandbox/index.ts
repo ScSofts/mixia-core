@@ -27,6 +27,15 @@ export {
     validateWorkspaceScript,
     type ResolvedScope,
 } from './policy/scopes.js'
+/** Expose container user resolution and writable scope ownership helpers. */
+export {
+    DEFAULT_UNPRIVILEGED_USER,
+    ensureWritableScopeOwnership,
+    parseNumericUser,
+    resolveContainerUser,
+    type HostIdentity,
+    type NumericUser,
+} from './policy/user.js'
 /** Expose container specification and compatibility fingerprinting helpers. */
 export {
     buildContainerSpec,

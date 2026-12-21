@@ -278,7 +278,7 @@ default). Key `[sandbox]` host settings:
 | `docker_bin` | `"docker"` | CLI executable used when `transport` resolves to `"cli"` |
 | `mount_mode` | `"auto"` | `"auto"` (live Linux `rslave` when `CAP_SYS_ADMIN` is available, else recreate), `"rslave"`, or `"recreate"` |
 | `host_data_dir` | *(unset)* | Optional Docker-host path prefix when `mixia-daemon` runs inside a container with a different mount path |
-| `user` | `"65532:65532"` | Unprivileged container `uid:gid` (align with host `uid:gid` or directory ownership on native Linux ext4) |
+| `user` | `"auto"` | Unprivileged container `uid:gid` (`"auto"` reuses non-root POSIX host `uid:gid` or falls back to `65532:65532` on root/Windows and aligns writable `lock_scopes` ownership when running as root) |
 | `cleanup_timeout_ms` | `10000` | Timeout in ms for container teardown, stray-PID checks and unmount operations |
 | `container_idle_ms` | `60000` | Idle TTL in ms for warm read-only worker slot containers |
 

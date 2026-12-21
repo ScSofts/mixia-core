@@ -80,7 +80,7 @@ export const sandboxConfigSchema = z.strictObject({
     docker_socket: nonempty.default('/var/run/docker.sock'),
     mount_mode: z.enum(SANDBOX_MOUNT_MODES).default('auto'),
     host_data_dir: nonempty.optional(),
-    user: userSpec.default('65532:65532'),
+    user: userSpec.default('auto'),
     cleanup_timeout_ms: positiveInt.min(1000).max(120_000).default(10_000),
     container_idle_ms: positiveInt.min(1000).max(3_600_000).default(60_000),
     toolchains: toolchainsSchema.default(() => toolchainsSchema.parse({})),
