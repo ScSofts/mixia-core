@@ -114,3 +114,40 @@ owner and write scopes until daemon reconciliation (`pre_spawn` or
 `daemon.sandbox.reconcile`) confirms container removal. A worker executing a
 non-parkable sandbox tool cannot cooperatively park until the execution and
 teardown drain. See [execution policy](access.md#76-execution-environments).
+
+### Sandbox RO ↔ RW switching benchmarks
+
+Measured on 2026-12-21 against WSL2 (`Ubuntu-24.04`), Docker Engine `29.10.1`
+(cgroup v2 with memory, swap and PID limits enabled) and `node:16-bullseye` using
+hardened container flags (`--init`, `--read-only`, `--cap-drop=ALL`,
+`--security-opt=no-new-privileges:true`, `--user 65532:65532`, `--network none`,
+`--tmpfs /tmp`, `--tmpfs /scratch`).
+
+| Mode / Path | Warm reuse (same mode) | Switch RO → RW | Switch RW → RO |
+|---|---|---|---|
+| **Current `SandboxManager.run`** (Windows Node → `wsl.exe docker`, 5 rounds) | `634 ms` (`547–797 ms`) | `1694 ms` (`1561–2075 ms`) | `1634 ms` (`1517–1704 ms`) |
+| **Portable container recreation** (native WSL2 `docker` CLI, 5 rounds) | `312 ms` (`287–357 ms`) | `1363 ms` (`832–2627 ms`) | `1409 ms` (`841–3434 ms`) |
+| **Live Linux `rslave` mount propagation** (native WSL2 prototype, 10 rounds, no restart) | `312 ms` (`287–357 ms`) | `305 ms` (`280–341 ms`) | `304 ms` (`281–327 ms`) |
+
+- **Pure host mount toggle (`rslave` prototype):** `mount --bind` (RO → RW) averaged
+  **`1.7 ms`** (`1.4–2.2 ms`) and `umount` (RW → RO) averaged **`1.8 ms`**
+  (`1.5–2.0 ms`), making end-to-end RO ↔ RW switching ~4.5× faster than recreation
+  and indistinguishable from warm reuse while keeping the same container and PID 1.
+- **Container recreation phase breakdown (native WSL2 avg):** `docker kill`
+  `253 ms`, `docker rm -f` `153 ms`, `docker create` `391 ms`, `docker start`
+  `355 ms`, `docker exec` `135 ms`, `docker top` `99 ms` (Windows → `wsl.exe` adds
+  ~100 ms per CLI spawn).
+- **Verified `rslave` invariants and caveats:**
+  - Host-side `mount --bind` / `umount` on a `shared` read-only staging mount
+    propagates into an unprivileged `bind-propagation=rslave` container immediately
+    while `--cap-drop=ALL` and `no-new-privileges` still block in-container remounts
+    and keep `WORKSPACE.md` read-only.
+  - A stray background process holding a working directory or open descriptor inside
+    a writable scope causes `umount` to fail with `EBUSY` (`target is busy`) and
+    raises `docker top` above the idle ceiling (`> 2`). Any future Linux `rslave`
+    fast path must retain `hasStrayDescendants` and fall back to container teardown
+    on `EBUSY`, timeout or abort before releasing write locks.
+  - Live `rslave` mounts require host Linux `CAP_SYS_ADMIN` and only switch
+    `lock_scopes`; toolchain/image, network or resource-cap changes still recreate
+    the container. On native Linux ext4 workspaces, `sandbox.user` must align with
+    host `uid:gid` (or scope directory ownership) so UID `65532:65532` can write.
