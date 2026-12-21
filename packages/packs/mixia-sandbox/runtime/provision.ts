@@ -25,6 +25,9 @@ function resolveHostSpec(spec: ContainerSpec, dataDir: string, hostDataDir?: str
     return {
         ...spec,
         workspaceRoot: mapHostPath(spec.workspaceRoot, dataDir, hostDataDir),
+        ...(spec.globalRoot !== undefined
+            ? { globalRoot: mapHostPath(spec.globalRoot, dataDir, hostDataDir) }
+            : {}),
         scopes: spec.scopes.map((item) => ({
             ...item,
             hostPath: mapHostPath(item.hostPath, dataDir, hostDataDir),

@@ -102,11 +102,14 @@ dependencies and cannot infer waits inside arbitrary tools or remote services.
 `daemon.toml`), associating **one hardened Docker container with each occupied worker
 slot** (`worker:<slot>`) and **one strictly read-only workspace container with each
 active kernel** (`kernel:<tid>`, allowing writable container-internal `/tmp` and
-`/scratch` `tmpfs` while rejecting any non-empty `lock_scopes`). Bash, Python and Node.js
-toolchains share the container lifecycle engine with independent image, resource
-and network policies. The agent process and its credentials stay on the host
+`/scratch` `tmpfs` while rejecting any non-empty `lock_scopes`). Every container mounts
+the active project workspace at `/workspace` (read-only by default) and connects the
+shared `global` workspace read-only at `/global` so reusable libraries and assets are
+available across workspaces without relying on ephemeral container state. Bash, Python
+and Node.js toolchains share the container lifecycle engine with independent image,
+resource and network policies. The agent process and its credentials stay on the host
 outside the container. Containers are reused only when the compatibility
-fingerprint (owner, assignment, workspace, mount epoch, toolchain, image,
+fingerprint (owner, assignment, workspace, global root, mount epoch, toolchain, image,
 network mode, resource caps and canonical `lock_scopes`) matches exactly;
 otherwise the container is destroyed and recreated.
 

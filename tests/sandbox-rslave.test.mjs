@@ -201,6 +201,12 @@ test('rslave lifecycle switches RO/RW in place, handles EBUSY fallback and keeps
     await manager.run({ ...baseReq, lockScopes: [] })
     assert.equal(fakeDocker.created.length, 1)
     assert.equal(fakeDocker.created[0].payload.HostConfig.Mounts[0].BindOptions.Propagation, 'rslave')
+    assert.deepEqual(fakeDocker.created[0].payload.HostConfig.Mounts[1], {
+        Type: 'bind',
+        Source: await storage.root('global'),
+        Target: '/global',
+        ReadOnly: true,
+    })
 
     await manager.run({ ...baseReq, lockScopes: ['a'] })
     await manager.lifecycleHooks.onSlotRelease(0, 'idle')

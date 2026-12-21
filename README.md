@@ -98,7 +98,7 @@ node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 
 - **Kernel & Worker agents**: You talk only to the **Kernel**. It plans the work, maintains shared `WORKSPACE.md` notes, and spawns **Workers** with only the abilities and context each subtask needs. Every agent keeps its own private conversation history.
 - **Process pool & daemon**: `mixia-daemon` serves the authenticated HTTP/WebSocket gateway, recovers interrupted sessions without replaying side effects, and runs each active Kernel and pooled Worker in its own isolated Node.js process.
-- **Workspaces, locks & Docker sandboxes**: Files live in isolated project workspaces plus a shared `global` asset library. Writes require exclusive path locks, protected files (`WORKSPACE.md`, `workspace-config.toml`) cannot be overwritten by workers, and `mixia-sandbox` containers run Bash, Python, and Node.js unprivileged (`--read-only`, `--cap-drop=ALL`, `--network=none` by default) with explicit writable `lock_scopes`.
+- **Workspaces, locks & Docker sandboxes**: Files live in isolated project workspaces connected by default to the shared `global` workspace (mounted read-only at `/global` inside sandboxes). Writes require exclusive path locks, protected files (`WORKSPACE.md`, `workspace-config.toml`) cannot be overwritten by workers, and `mixia-sandbox` containers run Bash, Python, and Node.js unprivileged (`--read-only`, `--cap-drop=ALL`, `--network=none` by default) with explicit writable `lock_scopes`. Any permanently installed packages belong in the local or `global` workspace, never inside ephemeral containers.
 
 Keep `$DATA_DIR` private—session histories are stored in plaintext, and Mixia enforces boundaries on operations routed through the agent.
 

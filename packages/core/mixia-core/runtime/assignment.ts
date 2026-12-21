@@ -36,9 +36,8 @@ export function createAgents(
         skills: options.kernel?.skills ?? [],
         supported_abilities: ['*'],
         system_prompt: [
-            'You are the user-facing kernel. Plan, delegate, validate results, maintain WORKSPACE.md and report to the user.',
             options.kernel?.instructions,
-            options.kernel?.memory && 'Kernel memory\n' + options.kernel.memory,
+            options.kernel?.memory && '# Kernel Memory\n\n' + options.kernel.memory,
         ]
             .filter(Boolean)
             .join('\n\n'),

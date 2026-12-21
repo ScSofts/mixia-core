@@ -67,12 +67,22 @@ function scopeMountArgs(scopes: readonly ResolvedScope[]): string[] {
     return scopes.flatMap((item) => ['--mount', bindMountArg(item.hostPath, item.containerPath, false)])
 }
 
-/** Build the workspace and writable scope --mount CLI arguments for either recreate or rslave mode. */
+/** Build the workspace, read-only global and writable scope --mount CLI arguments. */
 function workspaceMountArgs(spec: ContainerSpec, mountOverride?: WorkspaceMountOverride): string[] {
+    const globalMount = spec.globalRoot ? ['--mount', bindMountArg(spec.globalRoot, '/global', true)] : []
     if (mountOverride) {
-        return ['--mount', bindMountArg(mountOverride.source, '/workspace', true, mountOverride.propagation)]
+        return [
+            '--mount',
+            bindMountArg(mountOverride.source, '/workspace', true, mountOverride.propagation),
+            ...globalMount,
+        ]
     }
-    return ['--mount', bindMountArg(spec.workspaceRoot, '/workspace', true), ...scopeMountArgs(spec.scopes)]
+    return [
+        '--mount',
+        bindMountArg(spec.workspaceRoot, '/workspace', true),
+        ...globalMount,
+        ...scopeMountArgs(spec.scopes),
+    ]
 }
 
 /**

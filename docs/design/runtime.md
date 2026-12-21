@@ -6,16 +6,19 @@
 
 ### 11.1 Context isolation
 
-Each agent owns an independent context window. Assemble a worker's initial context
-in this order:
+Each agent owns an independent context window. The runtime assembles role- and
+environment-specific system instructions separately for kernels and workers—covering
+only agent structure, workspace/global environment, permanent package placement
+(local or `global` workspace, never inside ephemeral containers), and available
+syscalls/tools—while `SOUL.md` owns personality and communication style. Assemble a
+worker's initial context in this order:
 
-1. Runtime instructions.
-2. Worker preset instructions.
+1. Role- and environment-specific runtime system prompt (structure, workspaces, tools).
+2. Worker `SOUL.md` persona and style instructions.
 3. Selected skills.
-4. Task identity and parent information.
-5. Available abilities and syscalls.
-6. Explicitly supplied context.
-7. Assigned task prompt.
+4. Runtime identity, effective abilities, tools, and visible worker catalog.
+5. Explicitly supplied context.
+6. Assigned task prompt.
 
 Never automatically inherit the parent's complete conversation.
 

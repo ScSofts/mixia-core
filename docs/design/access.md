@@ -188,10 +188,13 @@ read-only workspace container with each active kernel (`kernel:<tid>`). On POSIX
 hosts with `/var/run/docker.sock`, `transport = "auto"` uses the direct Docker
 Engine HTTP-over-Unix-socket client (falling back to the `docker` CLI elsewhere).
 
-- Expose only the active project workspace at `/workspace`, read-only by default.
-  Keep configuration, journals, credentials, global storage and runtime state
-  outside the mount. Disallow `"."`, `WORKSPACE.md`, `workspace-config.toml` and
-  `.runtime` in `lock_scopes` so protected files change only outside the sandbox.
+- Expose the active project workspace at `/workspace` (read-only by default) and
+  connect the shared `global` workspace read-only at `/global` by default.
+  Keep configuration, journals, credentials and runtime state outside container
+  mounts. Disallow `"."`, `WORKSPACE.md`, `workspace-config.toml` and `.runtime`
+  in `lock_scopes` so protected files change only outside the sandbox. Any packages
+  installed permanently must live in the local workspace or `global` workspace,
+  never in ephemeral container filesystems.
 - Require `lock_scopes` as an explicit list of existing authorized workspace
   subdirectories for workers. Kernels are unconditionally restricted to
   `lock_scopes: []` (read-only workspace, writable bounded `/tmp` and `/scratch`

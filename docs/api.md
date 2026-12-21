@@ -197,9 +197,11 @@ The worker list includes built-in and configured presets once each. Agents can u
 either the worker name or ID in `spawn.preset`. Task reports keep the stable ID in
 `preset`. See [worker configuration](configuration.md#workers-skills-and-abilities).
 
-An omitted `abilities` array grants the kernel regular workspace filesystem operations.
-An empty array grants no ability packs. Host grants can add missing authority along the
-parent chain. Revocation affects the entire subtree. Resuming starts with fresh grants.
+An omitted `abilities` array grants the kernel regular workspace filesystem operations
+plus read-only access to the shared `global` workspace (`fs.read.global`, `fs.list.global`,
+`fs.stat.global`). An empty array grants no ability packs. Host grants can add missing
+authority along the parent chain. Revocation affects the entire subtree. Resuming starts
+with fresh grants.
 
 Compaction affects subsequent inference requests. The optional positive target is
 a soft budget for the compressible history. Pinned instructions, assignments and

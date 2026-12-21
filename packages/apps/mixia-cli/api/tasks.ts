@@ -19,9 +19,14 @@ import {
 import { empty, ack, task, kernel, workspace, method } from './method.js'
 import { report } from './report.js'
 
-const defaults = ['read', 'write', 'create', 'copy', 'move', 'list', 'stat', 'recycle', 'lock'].map(
-    (op) => 'fs.' + op + '.workspace',
-)
+const defaults = [
+    ...['read', 'write', 'create', 'copy', 'move', 'list', 'stat', 'recycle', 'lock'].map(
+        (op) => 'fs.' + op + '.workspace',
+    ),
+    'fs.read.global',
+    'fs.list.global',
+    'fs.stat.global',
+]
 
 const startParams = workspace.partial().extend({
     prompt: nonempty,

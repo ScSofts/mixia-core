@@ -128,6 +128,7 @@ test('buildCreateArgs and buildExecCommand enforce hardened Docker flags and ind
         assignment: 'assign-1',
         workspaceId: 'proj',
         workspaceRoot: '/data/workspaces/proj',
+        globalRoot: '/data/workspaces/global',
         workspaceEpoch: 0,
         toolchain: 'python',
         policy: config.toolchains.python,
@@ -148,6 +149,7 @@ test('buildCreateArgs and buildExecCommand enforce hardened Docker flags and ind
     assert.equal(args[args.indexOf('--memory-swap') + 1], '768m')
     assert.equal(args[args.indexOf('--pids-limit') + 1], '96')
     assert(args.includes('type=bind,source=/data/workspaces/proj,target=/workspace,readonly'))
+    assert(args.includes('type=bind,source=/data/workspaces/global,target=/global,readonly'))
     assert(args.includes('type=bind,source=/data/workspaces/proj/src,target=/workspace/src'))
 
     assert.deepEqual(buildExecCommand({ toolchain: 'bash', command: 'echo hi' }), {

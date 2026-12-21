@@ -113,9 +113,10 @@ unset so workers inherit later model changes.
 - `generation` passes `temperature`, `top_p`, `max_output_tokens`,
   `max_completion_tokens` or `reasoning_effort` to the provider. Only set fields your provider supports.
 
-Root `SOUL.md` supplies kernel instructions. Root `memory.md` supplies shared
-kernel context across workspaces. Both go to the configured kernel model.
-Workers receive their own instructions and explicitly selected context.
+Root `SOUL.md` defines the kernel's personality and communication style (while the runtime
+generates role- and environment-specific structural and tool instructions automatically).
+Root `memory.md` supplies shared kernel context across workspaces. Workers load their own
+`workers/<id>/SOUL.md` persona and receive explicitly selected context.
 
 ### Model provider
 

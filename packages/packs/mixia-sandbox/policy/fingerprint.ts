@@ -13,6 +13,7 @@ export interface ContainerSpec {
     readonly assignment: string
     readonly workspaceId: string
     readonly workspaceRoot: string
+    readonly globalRoot?: string
     readonly workspaceEpoch: number
     readonly toolchain: ToolchainName
     readonly image: string
@@ -41,6 +42,7 @@ export function buildContainerSpec(input: {
     assignment: string
     workspaceId: string
     workspaceRoot: string
+    globalRoot?: string
     workspaceEpoch: number
     toolchain: ToolchainName
     policy: ToolchainPolicy
@@ -54,6 +56,7 @@ export function buildContainerSpec(input: {
         assignment: input.assignment,
         workspaceId: input.workspaceId,
         workspaceRoot: input.workspaceRoot,
+        ...(input.globalRoot !== undefined ? { globalRoot: input.globalRoot } : {}),
         workspaceEpoch: input.workspaceEpoch,
         toolchain: input.toolchain,
         image: input.policy.image,
@@ -79,6 +82,7 @@ export function fingerprintContainerBase(spec: ContainerSpec): string {
         assignment: spec.assignment,
         workspaceId: spec.workspaceId,
         workspaceRoot: spec.workspaceRoot,
+        globalRoot: spec.globalRoot ?? null,
         workspaceEpoch: spec.workspaceEpoch,
         toolchain: spec.toolchain,
         image: spec.image,

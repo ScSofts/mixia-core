@@ -51,7 +51,7 @@ export const hostMessageSchema = z.discriminatedUnion('type', [
         task: taskIdentitySchema,
         model: nonempty,
         generation: argsSchema,
-        preset: presetSchema,
+        preset: presetSchema.extend({ system_prompt: z.string() }),
         tools: toolSchema.array(),
         authority: authoritySchema,
         conversation: conversationStateSchema,

@@ -41,6 +41,16 @@ function buildMounts(
     spec: ContainerSpec,
     mountOverride?: WorkspaceMountOverride,
 ): readonly DockerMountPayload[] {
+    const globalMount: DockerMountPayload[] = spec.globalRoot
+        ? [
+              {
+                  Type: 'bind',
+                  Source: spec.globalRoot,
+                  Target: '/global',
+                  ReadOnly: true,
+              },
+          ]
+        : []
     if (mountOverride) {
         return [
             {
@@ -50,6 +60,7 @@ function buildMounts(
                 ReadOnly: true,
                 BindOptions: { Propagation: mountOverride.propagation },
             },
+            ...globalMount,
         ]
     }
     return [
@@ -59,6 +70,7 @@ function buildMounts(
             Target: '/workspace',
             ReadOnly: true,
         },
+        ...globalMount,
         ...spec.scopes.map((item) => ({
             Type: 'bind' as const,
             Source: item.hostPath,

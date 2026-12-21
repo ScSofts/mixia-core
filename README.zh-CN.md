@@ -98,7 +98,7 @@ node packages/apps/mixia-cli/bin.js --path "$DATA_DIR" website
 
 - **Kernel 与 Worker 智能体**：用户只与 **Kernel** 对话。Kernel 负责拆解任务、维护共享 `WORKSPACE.md`，并按需向 **Worker** 委派最小权限与精选上下文；每个智能体的对话历史严格私密隔离。
 - **进程池与守护进程**：`mixia-daemon` 提供带鉴权的 HTTP/WebSocket 网关，支持中断会话恢复而不自动重放副作用，并将每个活跃 Kernel 与可复用 Worker 隔离在独立 Node.js 进程中运行。
-- **工作区、文件锁与 Docker 沙箱**：项目文件隔离在各自工作区中，配合共享的 `global` 素材库使用。写入必须持有独占路径锁，Worker 无法篡改 `WORKSPACE.md` 与 `workspace-config.toml`；`mixia-sandbox` 容器始终启用，在无特权环境中运行 Bash、Python 与 Node.js（默认 `--read-only`、`--cap-drop=ALL`、`--network=none`），仅对显式声明的 `lock_scopes` 开放写入。
+- **工作区、文件锁与 Docker 沙箱**：项目文件隔离在各自工作区中，并默认连接到共享的 `global` 工作区（在沙箱容器内以只读方式挂载到 `/global`）。写入必须持有独占路径锁，Worker 无法篡改 `WORKSPACE.md` 与 `workspace-config.toml`；`mixia-sandbox` 容器始终启用，在无特权环境中运行 Bash、Python 与 Node.js（默认 `--read-only`、`--cap-drop=ALL`、`--network=none`），仅对显式声明的 `lock_scopes` 开放写入。任何需要持久化安装的依赖包都必须放在本地工作区或 `global` 工作区，而非临时容器中。
 
 请妥善保管 `$DATA_DIR`：会话历史以明文存储，Mixia 的权限边界仅约束通过智能体执行的读写与命令。
 

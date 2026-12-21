@@ -131,6 +131,7 @@ export function createSandboxManager(options: SandboxManagerOptions) {
             request.lockScopes,
             request.role,
         )
+        const globalRoot = await storage.root('global')
         const cwd = await validateContainerCwd(workspaceRoot, request.cwd)
         const containerFile =
             request.file !== undefined
@@ -154,6 +155,7 @@ export function createSandboxManager(options: SandboxManagerOptions) {
                 assignment: request.assignment,
                 workspaceId: request.workspaceId,
                 workspaceRoot,
+                globalRoot,
                 workspaceEpoch: lifecycle.workspaceEpoch(request.workspaceId),
                 toolchain: request.toolchain,
                 policy,
