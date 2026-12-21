@@ -172,25 +172,34 @@ mounts, drain active executions and invalidate mounts across replacement or chan
 the merge strategy to preserve mounted directories. A future Git implementation
 must preserve these conflict, review and locking rules.
 
-### 7.6 Planned execution environments
+### 7.6 Execution environments
 
-The daemon will start one environment per occupied worker slot. Consecutive
-commands in the same assignment may reuse it while the workspace, toolchain,
-grants, network policy and writable scopes are unchanged. Recreate it for
-another assignment or policy. Linux mount propagation is a later optimization.
+When enabled in `daemon.toml`, `mixia-sandbox` starts one hardened Docker
+container per occupied worker slot (`worker:<slot>`) and one strictly read-only
+workspace container per active kernel (`kernel:<tid>`). Consecutive commands in
+the same assignment reuse it only when the workspace, mount epoch, toolchain,
+image, network policy, resource caps and writable scopes match identically.
+Incompatible policies or reassignments recreate the container.
 
-- Expose only authorized working files, read-only by default. Keep configuration,
-  journals, credentials, repository metadata and runtime state outside the mount.
-  Protect `WORKSPACE.md` from command writes even if the task is a kernel.
-- Require `lock_scopes` as an explicit list of authorized workspace directories.
-  An empty list means read-only execution. Never infer scopes from command text.
-- Reserve all scopes before enabling writable submounts. Return structured lock and
-  permission errors to the caller. Run unprivileged with resource limits and no
-  network unless granted.
-- On cancellation or revocation, stop the execution and its descendants. Escalate
-  to environment destruction if necessary. Confirm termination and revoke writable
-  mounts before releasing locks. Reconcile orphaned processes before accepting
-  overlapping writes after a crash.
+- Expose only the active project workspace at `/workspace`, read-only by default.
+  Keep configuration, journals, credentials, global storage and runtime state
+  outside the mount. Disallow `"."`, `WORKSPACE.md`, `workspace-config.toml` and
+  `.runtime` in `lock_scopes` so protected files can only change outside the
+  sandbox through `mixia-core` or authorized host packs.
+- Require `lock_scopes` as an explicit list of existing authorized workspace
+  subdirectories for workers. Kernels are unconditionally restricted to
+  `lock_scopes: []` (read-only workspace, writable bounded `/tmp` and `/scratch`
+  `tmpfs`), even when holding `sandbox.write.*` to delegate to workers.
+- Reserve all scopes atomically via `storage.locks.withWrites` before enabling
+  writable submounts (and `storage.locks.reading` for read-only runs). Run
+  unprivileged (`--read-only`, `--cap-drop=ALL`, `no-new-privileges`, CPU/memory/PID
+  limits) with `--network=none` unless both agent grant and host `allow_network`
+  permit it.
+- On cancellation, revocation, timeout or stray background descendants, kill and
+  force-remove the container before releasing locks. Quarantine uncertain cleanup
+  and reconcile orphaned containers before accepting overlapping writes after a
+  restart or crash. Invalidate mounted containers before `workspace.merge` swaps
+  the destination directory.
 
 ## 8. WORKSPACE.md
 

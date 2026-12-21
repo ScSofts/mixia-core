@@ -1,10 +1,11 @@
 import { loadConfiguration } from 'mixia-config'
-import type { LogSink } from 'mixia-core'
+import type { LogSink, Storage } from 'mixia-core'
 import { acquireHome, createApi, createServer, eventNotification, failure } from 'mixia-cli'
 import { fromRpcError, rpcError, type RpcCallOptions } from 'mixia-rpc'
 import type { CoreVersionTarget } from '../versions/registry.js'
 import type { HeartbeatSnapshot } from './heartbeat.js'
 import type { ManagedCoreProcess } from './process.js'
+import type { DaemonSandboxController } from './sandbox.js'
 
 /** Configures direct in-daemon hosting of mixia-core, kernel processes and worker pool. */
 export interface DirectCoreOptions {
@@ -13,6 +14,7 @@ export interface DirectCoreOptions {
     workspace?: string
     kernelEntry?: URL
     workerEntry?: URL
+    sandbox?: DaemonSandboxController
     onLog?: LogSink
     onNotification: (method: string, params: Record<string, unknown>) => void
 }
@@ -54,16 +56,26 @@ export async function launchDirectCore(options: DirectCoreOptions): Promise<Mana
     const stopEvents = new AbortController()
     let eventLoop: Promise<void> = Promise.resolve()
     let closed = false
+    const storageRef: { current?: Storage } = {}
+    const sandboxBinding = options.sandbox?.attachRuntime(() => storageRef.current!)
 
     try {
         runtime = await createServer(config, {
             kernel: options.kernelEntry,
             worker: options.workerEntry,
+            execution: sandboxBinding?.execution,
+            packs: sandboxBinding?.packs,
+            /** Capture runtime storage immediately so sandbox executions can acquire workspace locks. */
+            onStorage: (storage) => {
+                storageRef.current = storage
+            },
             onLog: options.onLog,
         })
         api = await createApi(runtime, options.workspace ?? config.workspace)
     } catch (error) {
         await runtime?.close()
+        await sandboxBinding?.execution.close?.()
+        sandboxBinding?.detach()
         await releaseLease()
         throw fromRpcError(failure(error))
     }
@@ -124,6 +136,7 @@ export async function launchDirectCore(options: DirectCoreOptions): Promise<Mana
         closed = true
         stopEvents.abort()
         await activeRuntime.close()
+        sandboxBinding?.detach()
         await eventLoop
         await releaseLease()
     }

@@ -14,6 +14,7 @@ import { check } from '../common.js'
 import { defaults } from '../contracts.js'
 import type {
     AgentFactory,
+    ExecutionLifecycleHooks,
     Executor,
     Limits,
     LogSink,
@@ -49,6 +50,7 @@ export interface Options {
     historyDirectory?: string
     context?: ContextOptions
     countTokens?: (model: string, text: string) => number
+    execution?: ExecutionLifecycleHooks
     onLog?: LogSink
 }
 
@@ -62,6 +64,13 @@ const processAgentsSchema = z.strictObject({
     worker: z.instanceof(URL),
     settings: z.unknown(),
     deadlineMs: z.int().positive().max(2147483647),
+})
+const executionHooksSchema = z.strictObject({
+    onSlotRelease: callable<NonNullable<ExecutionLifecycleHooks['onSlotRelease']>>().optional(),
+    onTaskStop: callable<NonNullable<ExecutionLifecycleHooks['onTaskStop']>>().optional(),
+    onWorkspaceReplace: callable<NonNullable<ExecutionLifecycleHooks['onWorkspaceReplace']>>().optional(),
+    describeOwner: callable<NonNullable<ExecutionLifecycleHooks['describeOwner']>>().optional(),
+    close: callable<NonNullable<ExecutionLifecycleHooks['close']>>().optional(),
 })
 const runtimeOptions = z.object({
     directory: nonempty,
@@ -86,6 +95,7 @@ const runtimeOptions = z.object({
     historyDirectory: nonempty.optional(),
     context: contextSchema.optional(),
     countTokens: callable<(model: string, text: string) => number>().optional(),
+    execution: executionHooksSchema.optional(),
     onLog: callable<LogSink>().optional(),
     persist: z.boolean().optional(),
 })

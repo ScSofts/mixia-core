@@ -7,7 +7,7 @@ A headless Node.js runtime for coordinating AI agents through system calls.
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Protocol](https://img.shields.io/badge/Protocol-JSON--RPC%202.0-0A66C2)](docs/api.md)
-[![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-9%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
+[![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-10%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **English** · [简体中文](README.zh-CN.md)
@@ -107,7 +107,7 @@ Clients connect to `mixia-daemon` over HTTP or WebSocket, or directly to `mixia-
 
 - **Daemon** authenticates clients, hosts `mixia-core` directly, tracks interrupted sessions and manages dedicated kernel processes and reusable pooled worker processes.
 - **Kernel & worker processes** run their own agent loops and manage their own conversation state. Idle worker processes stay warm and have their context and ability permissions replaced when assigned a new task.
-- **Core, packs and providers** enforce permissions, locks and workspaces, supply file and transfer operations, and route model inference.
+- **Core, packs and providers** enforce permissions, locks and workspaces, supply file, transfer and optional Docker sandbox execution (`mixia-sandbox` for Bash, Python and Node.js), and route model inference. Worker slots own isolated containers with explicit writable `lock_scopes` (protecting `WORKSPACE.md` and `workspace-config.toml`), while kernels receive strictly read-only workspace sandboxes with writable container `tmpfs`.
 
 Keep the data directory private. Session history is stored in plaintext. Mixia enforces permissions on operations routed through the runtime. Other host processes can still access files directly.
 
@@ -124,7 +124,7 @@ Keep the data directory private. Session history is stored in plaintext. Mixia e
 
 ### Prerequisites and setup
 
-Development uses **Node.js 22.18+** and **Yarn Classic 1.22.x** with strict TypeScript project references across all 9 workspaces.
+Development uses **Node.js 22.18+** and **Yarn Classic 1.22.x** with strict TypeScript project references across all 10 workspaces.
 
 ```bash
 yarn install --frozen-lockfile
@@ -136,7 +136,7 @@ yarn build
 | Layer | Packages | Purpose |
 |---|---|---|
 | Core | `packages/core/mixia-core`, `mixia-config`, `mixia-history`, `mixia-rpc` | Runtime orchestration, process-owned kernel/worker loops, TOML configuration, history streams and JSON-RPC 2.0 transport |
-| Packs | `packages/packs/mixia-fs`, `mixia-share` | Trusted filesystem, locking, asset verification and cross-workspace transfer abilities |
+| Packs | `packages/packs/mixia-fs`, `mixia-share`, `mixia-sandbox` | Trusted filesystem, locking, asset verification, cross-workspace transfers and isolated Docker Bash/Python/Node.js sandbox execution |
 | Providers | `packages/providers/mixia-openai` | OpenAI Responses and Chat Completions model adapters |
 | Apps | `packages/apps/mixia-daemon`, `mixia-cli` | Direct daemon host with HTTP/WebSocket gateway, separate `kernel.ts`/`worker.ts` entries and standalone stdio CLI |
 | Tests & tooling | `tests/`, `tooling/eslint/` | `node:test` integration/unit suites, process fixtures and custom ESLint documentation rule |
@@ -145,7 +145,7 @@ yarn build
 
 | Command | Description |
 |---|---|
-| `yarn build` | Compile all 9 workspaces in dependency order (`tsc -b`) |
+| `yarn build` | Compile all 10 workspaces in dependency order (`tsc -b`) |
 | `yarn typecheck` | Run strict TypeScript project-reference type checking (`tsc -b --pretty false`) |
 | `yarn format` | Auto-fix lint issues (`eslint . --fix --max-warnings 0`) and format with Prettier |
 | `yarn lint` | Run ESLint across all `.ts`, `.js` and `.mjs` files with zero warnings allowed |

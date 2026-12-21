@@ -93,18 +93,24 @@ child join before registering the requester's edge to the approving agent.
 External user decisions have no task owner. These checks cover runtime-visible
 dependencies and cannot infer waits inside arbitrary tools or remote services.
 
-## Planned containers
+## Docker sandbox containers (`mixia-sandbox`)
 
-Associate **one runtime container with each worker slot** when the sandbox is
-introduced. Several commands can use the same approved toolchain, such as
-Bash, Node.js and Python. Keep the agent process and its credentials outside
-the sandbox. Rebuild the environment on reassignment or incompatible policy
-changes. Preserve authorized artifacts in the workspace and treat scratch
-state as disposable.
+When `[sandbox].enabled = true` in `daemon.toml`, the daemon associates **one
+hardened Docker container with each occupied worker slot** (`worker:<slot>`) and
+**one strictly read-only workspace container with each active kernel**
+(`kernel:<tid>`, allowing writable container-internal `/tmp` and `/scratch`
+`tmpfs` while rejecting any non-empty `lock_scopes`). Bash, Python and Node.js
+toolchains share the container lifecycle engine with independent image, resource
+and network policies. The agent process and its credentials stay on the host
+outside the container. Containers are reused only when the compatibility
+fingerprint (owner, assignment, workspace, mount epoch, toolchain, image,
+network mode, resource caps and canonical `lock_scopes`) matches exactly;
+otherwise the container is destroyed and recreated.
 
-Before reclaiming a slot, stop all command descendants and remove writable
-mounts before releasing write locks. Quarantine uncertain cleanup until daemon
-reconciliation. A worker that still owns a live execution cannot park until
-that execution has drained. Long-running services need separate admission
-limits. See [execution policy](access.md#76-planned-execution-environments)
-and [issue #2](https://github.com/ScSofts/mixia-core/issues/2).
+Before reclaiming a slot or releasing write locks after cancellation, revocation,
+timeout or stray background descendants, the sandbox kills and removes the
+container (revoking writable mounts). Failed teardown quarantines the affected
+owner and write scopes until daemon reconciliation (`pre_spawn` or
+`daemon.sandbox.reconcile`) confirms container removal. A worker executing a
+non-parkable sandbox tool cannot cooperatively park until the execution and
+teardown drain. See [execution policy](access.md#76-execution-environments).

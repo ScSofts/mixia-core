@@ -13,6 +13,7 @@
     "mixia-config": "0.1.0",
     "mixia-core": "0.1.0",
     "mixia-rpc": "0.1.0",
+    "mixia-sandbox": "0.1.0",
     "smol-toml": "^1.9.1",
     "ws": "^8.18.0",
     "zod": "^4.1.0"

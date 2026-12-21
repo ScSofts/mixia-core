@@ -1,4 +1,12 @@
-import { createRuntime, defaults, processAgents, type LogSink } from 'mixia-core'
+import {
+    createRuntime,
+    defaults,
+    processAgents,
+    type AbilityPack,
+    type ExecutionLifecycleHooks,
+    type LogSink,
+    type Storage,
+} from 'mixia-core'
 import type { Configuration } from 'mixia-config'
 import { filesystem, verification } from 'mixia-fs'
 import { sharing } from 'mixia-share'
@@ -10,10 +18,13 @@ export const kernelEntry = new URL('./kernel.js', import.meta.url)
 /** Default compiled worker process entry point for reusable pooled worker loops. */
 export const workerEntry = new URL('./worker.js', import.meta.url)
 
-/** Optional overrides for kernel/worker entry modules and log forwarding when embedding the server runtime. */
+/** Optional overrides for kernel/worker entry modules, execution hooks and extra packs when embedding. */
 export interface ServerOptions {
     kernel?: URL
     worker?: URL
+    execution?: ExecutionLifecycleHooks
+    packs?: readonly AbilityPack[]
+    onStorage?: (storage: Storage) => void
     onLog?: LogSink
 }
 
@@ -38,8 +49,10 @@ export async function createServer(config: Configuration, options: ServerOptions
         skills: config.skills,
         limits: config.limits,
         generation: config.generation,
+        execution: options.execution,
         onLog: options.onLog,
     })
+    options.onStorage?.(runtime.storage)
     for (const id of config.workspaces) {
         await runtime.storage.adopt(id)
     }
@@ -47,6 +60,7 @@ export async function createServer(config: Configuration, options: ServerOptions
     runtime.catalog.register(sharing(runtime.storage))
     runtime.catalog.register(verification(runtime.storage))
     runtime.catalog.register(globalSettings(config))
+    options.packs?.forEach((pack) => runtime.catalog.register(pack))
 
     return runtime
 }

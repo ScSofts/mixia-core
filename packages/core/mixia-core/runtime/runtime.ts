@@ -23,6 +23,7 @@ import { createKnowledgeCalls } from '../syscall/knowledge.js'
 import { createEvents } from '../event/stream.js'
 import { createCatalog } from '../ability/catalog.js'
 import { createAccess } from '../ability/access.js'
+import { isNonParkableCall } from '../ability/execute.js'
 import { createEngine } from './engine.js'
 import { createSessions } from './sessions.js'
 import { createArchive } from './archive.js'
@@ -42,7 +43,12 @@ export async function createRuntime(input: Options) {
     const { limits } = options
     const viewPolicy = resolveViewPolicy(options.context)
     const events = createEvents()
-    const storage = await createStorage(options.directory, events.publish, viewPolicy)
+    const storage = await createStorage(
+        options.directory,
+        events.publish,
+        viewPolicy,
+        options.execution?.onWorkspaceReplace,
+    )
     const archive = options.persist ? createArchive(options.directory, options.historyDirectory) : undefined
     const catalog = createCatalog()
 
@@ -92,6 +98,9 @@ export async function createRuntime(input: Options) {
             call: createViewCalls(options, storage, createContextCalls(options, manual, call)),
             /** Release every lock owned by a finishing task. */
             release: (s) => storage.locks.release(s.task.tid),
+            execution: options.execution,
+            /** Identify non-parkable execution tool calls so live workers do not park mid-command. */
+            isNonParkable: (name, args) => isNonParkableCall(catalog, name, args),
             ...(options.processAgents
                 ? {
                       process: {

@@ -1,3 +1,4 @@
+import type { SandboxContainerInfo } from './execution.js'
 import type { ToolSchema, Args } from './tools.js'
 import type { Delivery, MessageList, Task, Deliverable } from './task.js'
 
@@ -63,6 +64,7 @@ export interface KernelProcessInfo {
     workspace_id: string
     pid: number | null
     status: string
+    container?: SandboxContainerInfo | null
 }
 
 /**
@@ -74,6 +76,7 @@ export interface WorkerProcessInfo {
     pid: number | null
     busy: boolean
     tid: string | null
+    container?: SandboxContainerInfo | null
 }
 
 /** Aggregate capacity counts for the shared worker pool. */

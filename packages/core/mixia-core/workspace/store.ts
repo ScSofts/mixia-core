@@ -18,12 +18,13 @@ export async function createStorage(
     directory: string,
     publish: Publish = () => undefined,
     viewPolicy: ViewPolicy = viewDefaults,
+    onBeforeReplace?: (workspaceId: string) => Promise<void>,
 ) {
     const registry = await createDirectory(directory)
     const { root, file, create, adopt, list } = registry
     const locks = createLocks(publish)
     const files = createFiles(registry, locks)
-    const forks = createForks(registry, locks, publish)
+    const forks = createForks(registry, locks, publish, onBeforeReplace)
     // Workspace registration and fork ancestry share a single lineage file.
     let pending = Promise.resolve()
 

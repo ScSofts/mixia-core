@@ -8,6 +8,7 @@ import {
     type DaemonSettingsOverrides,
     type LoggingConfig,
     type NetworkConfig,
+    type SandboxConfig,
     type SupervisorConfig,
 } from './schema.js'
 import { MIN_TOKEN_LENGTH } from '../security/auth.js'
@@ -36,6 +37,7 @@ export interface LoadedDaemonConfig {
     network: NetworkConfig
     supervisor: SupervisorConfig
     logging: LoggingConfig
+    sandbox: SandboxConfig
     token: string
     coreEntry?: string
 }

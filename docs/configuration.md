@@ -220,9 +220,15 @@ what can be delegated. The default `["*"]` permits compatibility with any pack.
 Workers start with only the grants their parent explicitly delegates.
 
 The CLI registers the built-in filesystem, sharing, verification and global
-configuration packs explicitly. The TypeScript files in `abilities/` are starter
-sources for trusted host extensions. The server never imports code from the data
-directory. Script execution and shell access are disabled.
+configuration packs explicitly. When `sandbox.enabled = true` is configured in
+`$DATA_DIR/daemon/daemon.toml`, `mixia-daemon` additionally registers the
+`mixia-sandbox` pack (`sandbox.bash`, `sandbox.python`, `sandbox.node`) with
+independent `[sandbox.toolchains.*]` image, CPU, memory, PID, tmpfs, timeout and
+`allow_network` policies (all disabled for network by default). `WORKSPACE.md`,
+`workspace-config.toml` and `.runtime` can never be mounted writable in any
+container, and kernels are limited to read-only workspace access (`lock_scopes = []`)
+while container `/tmp` and `/scratch` remain writable `tmpfs`. The TypeScript files
+in `abilities/` are starter notes; the server never imports code from the data directory.
 
 ### Modifying global agent settings
 

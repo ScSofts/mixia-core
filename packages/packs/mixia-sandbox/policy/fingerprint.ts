@@ -1,0 +1,93 @@
+import { createHash } from 'node:crypto'
+import type { ContainerOwnerKey } from 'mixia-core'
+import type { ToolchainName, ToolchainPolicy } from '../config/schema.js'
+import type { ResolvedScope } from './scopes.js'
+
+/** Network mode enforced on one sandbox container. */
+export type SandboxNetworkMode = 'none' | 'bridge'
+
+/** Complete specification determining container creation and reuse compatibility. */
+export interface ContainerSpec {
+    readonly owner: ContainerOwnerKey
+    readonly ownerKey: string
+    readonly assignment: string
+    readonly workspaceId: string
+    readonly workspaceRoot: string
+    readonly workspaceEpoch: number
+    readonly toolchain: ToolchainName
+    readonly image: string
+    readonly user: string
+    readonly network: SandboxNetworkMode
+    readonly memoryMb: number
+    readonly cpus: number
+    readonly pidsLimit: number
+    readonly tmpfsMb: number
+    readonly scopes: readonly ResolvedScope[]
+}
+
+/** Convert a typed worker-slot or kernel owner key into a stable label-safe string. */
+export function formatOwnerKey(owner: ContainerOwnerKey): string {
+    return owner.kind === 'worker' ? `worker:${owner.slot}` : `kernel:${owner.tid}`
+}
+
+/** Hash a resolved Mixia data directory so multiple homes never collide in Docker labels. */
+export function hashHomeDirectory(dataDir: string): string {
+    return createHash('sha256').update(dataDir).digest('hex').slice(0, 16)
+}
+
+/** Build a ContainerSpec from validated runtime policy, ownership and resolved scopes. */
+export function buildContainerSpec(input: {
+    owner: ContainerOwnerKey
+    assignment: string
+    workspaceId: string
+    workspaceRoot: string
+    workspaceEpoch: number
+    toolchain: ToolchainName
+    policy: ToolchainPolicy
+    user: string
+    network: SandboxNetworkMode
+    scopes: readonly ResolvedScope[]
+}): ContainerSpec {
+    return {
+        owner: input.owner,
+        ownerKey: formatOwnerKey(input.owner),
+        assignment: input.assignment,
+        workspaceId: input.workspaceId,
+        workspaceRoot: input.workspaceRoot,
+        workspaceEpoch: input.workspaceEpoch,
+        toolchain: input.toolchain,
+        image: input.policy.image,
+        user: input.user,
+        network: input.network,
+        memoryMb: input.policy.memory_mb,
+        cpus: input.policy.cpus,
+        pidsLimit: input.policy.pids_limit,
+        tmpfsMb: input.policy.tmpfs_mb,
+        scopes: input.scopes,
+    }
+}
+
+/**
+ * Compute a deterministic compatibility digest for container reuse checks.
+ * Any change to ownership, assignment, workspace, mount epoch, toolchain, image,
+ * network policy, resource caps or writable scopes produces a distinct fingerprint.
+ */
+export function fingerprintContainer(spec: ContainerSpec): string {
+    const payload = JSON.stringify({
+        ownerKey: spec.ownerKey,
+        assignment: spec.assignment,
+        workspaceId: spec.workspaceId,
+        workspaceRoot: spec.workspaceRoot,
+        workspaceEpoch: spec.workspaceEpoch,
+        toolchain: spec.toolchain,
+        image: spec.image,
+        user: spec.user,
+        network: spec.network,
+        memoryMb: spec.memoryMb,
+        cpus: spec.cpus,
+        pidsLimit: spec.pidsLimit,
+        tmpfsMb: spec.tmpfsMb,
+        scopes: spec.scopes.map((item) => item.scope),
+    })
+    return createHash('sha256').update(payload).digest('hex')
+}

@@ -24,6 +24,8 @@ export * from './supervisor/events.js'
 export * from './supervisor/recovery.js'
 /** Expose external resource reconciler contracts and built-in reconcilers. */
 export * from './supervisor/reconcile.js'
+/** Expose daemon-owned Docker sandbox controller and runtime binding helpers. */
+export * from './supervisor/sandbox.js'
 /** Expose the serialized process supervisor factory. */
 export * from './supervisor/supervisor.js'
 /** Expose the multi-client event hub and HTTP/WebSocket gateway factory. */

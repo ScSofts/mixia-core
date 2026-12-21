@@ -19,6 +19,7 @@ export function createForks(
     { location, ancestors, save, root, internal }: Directory,
     locks: Locks,
     publish: Publish,
+    onBeforeReplace?: (workspaceId: string) => Promise<void>,
 ) {
     /** Snapshot the origin and record a shared baseline for both branches. */
     async function fork(source: string, id: string, signal?: AbortSignal) {
@@ -57,9 +58,12 @@ export function createForks(
             const report = planMerge(from, to, snapshot, review)
             const scopes = report.changes.map((path) => ({ workspace_id: id, path }))
             signal?.throwIfAborted()
-            await reserve(owner, scopes, () =>
-                applyMerge(origin, destination, from, to, report.changes, signal),
-            )
+            await reserve(owner, scopes, async () => {
+                if (report.changes.length) {
+                    await onBeforeReplace?.(id)
+                }
+                await applyMerge(origin, destination, from, to, report.changes, signal)
+            })
             if (!report.conflicts.length) {
                 await atomic(cursor, JSON.stringify([...from]))
             }

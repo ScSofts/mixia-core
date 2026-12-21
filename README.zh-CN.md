@@ -7,7 +7,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Protocol](https://img.shields.io/badge/Protocol-JSON--RPC%202.0-0A66C2)](docs/api.md)
-[![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-9%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
+[![Workspaces](https://img.shields.io/badge/Yarn%20Workspaces-10%20Packages-2C8EBB)](docs/plan.md#14-project-structure)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -107,7 +107,7 @@ CLI 不显示提示符，每行接收一条 JSON-RPC 请求。
 
 - **守护进程**负责身份验证、中断会话恢复，并直接承载核心运行时来管理独立的 Kernel 进程与可复用的 Worker 进程池。
 - **Kernel 与 Worker 进程**各自运行独立的智能体循环并管理自身的对话状态；空闲 Worker 进程在接收新任务时会替换其上下文与能力权限后再执行推理。
-- **核心运行时、扩展包和模型适配器**统一强制校验权限、文件锁与工作区边界，提供文件与传输能力以及模型访问。
+- **核心运行时、扩展包和模型适配器**统一强制校验权限、文件锁与工作区边界，提供文件、跨工作区传输以及可选的 Docker 沙箱执行能力（`mixia-sandbox`，支持 Bash、Python 与 Node.js）和模型访问。每个 Worker 槽位绑定独立容器并通过显式 `lock_scopes` 挂载可写子目录（保护 `WORKSPACE.md` 与 `workspace-config.toml`），Kernel 仅拥有工作区只读沙箱与容器内临时 `tmpfs`。
 
 请妥善保管数据目录。会话历史以明文保存。Mixia 的权限检查仅约束通过运行时执行的操作，宿主机上的其他进程仍可直接访问文件。
 
@@ -124,7 +124,7 @@ CLI 不显示提示符，每行接收一条 JSON-RPC 请求。
 
 ### 环境要求与初始化
 
-本项目使用 **Node.js 22.18+** 和 **Yarn Classic 1.22.x**，在 9 个工作区之间启用严格的 TypeScript Project References。
+本项目使用 **Node.js 22.18+** 和 **Yarn Classic 1.22.x**，在 10 个工作区之间启用严格的 TypeScript Project References。
 
 ```bash
 yarn install --frozen-lockfile
@@ -136,7 +136,7 @@ yarn build
 | 分层 | 包路径 | 职责 |
 |---|---|---|
 | 核心层 | `packages/core/mixia-core`、`mixia-config`、`mixia-history`、`mixia-rpc` | 运行时调度、独立进程 Kernel/Worker 循环、TOML 配置加载、历史流存储与 JSON-RPC 2.0 传输 |
-| 扩展包 | `packages/packs/mixia-fs`、`mixia-share` | 文件操作、文件锁、资产校验以及跨工作区传输能力 |
+| 扩展包 | `packages/packs/mixia-fs`、`mixia-share`、`mixia-sandbox` | 文件操作、文件锁、资产校验、跨工作区传输以及基于 Docker 的 Bash/Python/Node.js 沙箱执行 |
 | 模型适配器 | `packages/providers/mixia-openai` | OpenAI Responses 与 Chat Completions 协议适配器 |
 | 应用层 | `packages/apps/mixia-daemon`、`mixia-cli` | 直接托管核心的守护进程与 HTTP/WebSocket 网关、独立的 `kernel.ts`/`worker.ts` 入口以及独立 stdio CLI |
 | 测试与工具 | `tests/`、`tooling/eslint/` | `node:test` 单元与集成测试、进程测试夹具以及自定义 ESLint 文档校验规则 |
@@ -145,7 +145,7 @@ yarn build
 
 | 命令 | 说明 |
 |---|---|
-| `yarn build` | 按依赖顺序编译全部 9 个工作区（`tsc -b`） |
+| `yarn build` | 按依赖顺序编译全部 10 个工作区（`tsc -b`） |
 | `yarn typecheck` | 执行全工作区严格 TypeScript 类型检查（`tsc -b --pretty false`） |
 | `yarn format` | 自动修复 Lint 问题（`eslint . --fix --max-warnings 0`）并使用 Prettier 格式化 |
 | `yarn lint` | 对所有 `.ts`、`.js` 和 `.mjs` 文件运行 ESLint，不允许存在任何警告 |

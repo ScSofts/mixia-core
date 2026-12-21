@@ -2,7 +2,7 @@ import type { Conversation } from '../context/history.js'
 import type { ViewStore } from '../context/view/store.js'
 import { TERMINAL_TASK_STATUSES } from '../schema/task.js'
 import { notifyAll } from '../shared/values.js'
-import type { Task, Delivery, TaskStatus } from '../contracts.js'
+import type { Task, Delivery, TaskStatus, ExecutionContext } from '../contracts.js'
 
 /**
  * Holds the private mutable execution state of one task.
@@ -25,6 +25,8 @@ export interface State {
     job?: Promise<void>
     stopping?: Promise<void>
     operation?: { controller: AbortController; abilities: readonly string[] }
+    execution?: ExecutionContext
+    activeExecutions?: number
     todos: { text: string; tid: string; done: boolean }[]
 }
 

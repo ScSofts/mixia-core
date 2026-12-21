@@ -1,6 +1,7 @@
 import type { HistoryReader } from 'mixia-history'
 import type { CompactOptions, CompactResult } from '../schema/context.js'
 import type { z } from 'zod'
+import type { ExecutionContext } from './execution.js'
 import type { Task, Message } from './task.js'
 
 /** Holds untrusted tool inputs until the corresponding parameter schema validates them. */
@@ -26,6 +27,7 @@ export interface ToolContext {
     task: Task
     signal: AbortSignal
     lockTimeout: number
+    execution?: ExecutionContext
     history: HistoryReader<Message> & { remove?: (kernelId: string) => void }
     context: { compact: (options?: CompactOptions) => CompactResult }
 }
@@ -39,6 +41,8 @@ export interface ToolDefinition extends Omit<ToolSchema, 'parameters'> {
     parameters: z.ZodObject
     // Restrict execution to canonical preset IDs even when other tasks hold delegable grants.
     presets?: readonly string[]
+    // Prevent cooperative worker parking while this tool owns a live external execution.
+    parkable?: boolean
     // Each alternative is a conjunction. The argument resolver selects one at run time.
     grants: readonly (readonly string[])[]
 

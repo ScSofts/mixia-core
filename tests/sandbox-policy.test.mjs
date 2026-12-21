@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createStorage } from 'mixia-core'
+import {
+    buildContainerSpec,
+    buildCreateArgs,
+    buildExecCommand,
+    collapseScopes,
+    defaultSandboxConfig,
+    fingerprintContainer,
+    hashHomeDirectory,
+    requiredToolchainGrants,
+    sandboxConfigSchema,
+    validateContainerCwd,
+    validateLockScopes,
+    validateWorkspaceScript,
+} from 'mixia-sandbox'
+import { temporaryDirectory } from './fixture.mjs'
+
+test('validateLockScopes protects WORKSPACE.md, workspace-config.toml, root "." and kernel read-only policy', async (t) => {
+    const dir = temporaryDirectory(t)
+    const storage = await createStorage(dir)
+    await storage.create('proj')
+    const root = await storage.root('proj')
+    await mkdir(join(root, 'src', 'sub'), { recursive: true })
+    await mkdir(join(root, 'out'), { recursive: true })
+    await writeFile(join(root, 'src', 'app.js'), 'console.log(1)\n')
+
+    const kernelRo = await validateLockScopes(storage, 'proj', [], 'kernel')
+    assert.deepEqual(kernelRo.scopes, [])
+
+    await assert.rejects(
+        () => validateLockScopes(storage, 'proj', ['src'], 'kernel'),
+        (error) => error.code === 'DENIED',
+    )
+    await assert.rejects(
+        () => validateLockScopes(storage, 'proj', ['.'], 'worker'),
+        (error) => error.code === 'PATH',
+    )
+    await assert.rejects(
+        () => validateLockScopes(storage, 'proj', ['WORKSPACE.md'], 'worker'),
+        (error) => error.code === 'DENIED',
+    )
+    await assert.rejects(
+        () => validateLockScopes(storage, 'proj', ['workspace-config.toml'], 'worker'),
+        (error) => error.code === 'DENIED',
+    )
+    await assert.rejects(
+        () => validateLockScopes(storage, 'proj', ['../global'], 'worker'),
+        (error) => error.code === 'PATH',
+    )
+    await assert.rejects(
+        () => validateLockScopes(storage, 'proj', ['src/app.js'], 'worker'),
+        (error) => error.code === 'PATH',
+    )
+    await assert.rejects(
+        () => validateLockScopes(storage, 'global', [], 'worker'),
+        (error) => error.code === 'DENIED',
+    )
+
+    const workerRw = await validateLockScopes(storage, 'proj', ['out', 'src/sub', 'src'], 'worker')
+    assert.deepEqual(
+        workerRw.scopes.map((item) => item.scope),
+        ['out', 'src'],
+    )
+    assert.equal(await validateContainerCwd(root, 'src/sub'), '/workspace/src/sub')
+    assert.equal(await validateWorkspaceScript(root, 'src/app.js'), '/workspace/src/app.js')
+    await assert.rejects(
+        () => validateWorkspaceScript(root, 'WORKSPACE.md'),
+        (error) => error.code === 'DENIED',
+    )
+
+    try {
+        await symlink(join(root, 'out'), join(root, 'link-dir'), 'junction')
+        await assert.rejects(
+            () => validateLockScopes(storage, 'proj', ['link-dir'], 'worker'),
+            (error) => error.code === 'PATH',
+        )
+    } catch {
+        // Symlink/junction creation can be restricted on unprivileged Windows hosts.
+    }
+})
+
+test('fingerprintContainer separates incompatible assignments, toolchains, policies and epochs', () => {
+    const config = defaultSandboxConfig()
+    const base = buildContainerSpec({
+        owner: { kind: 'worker', slot: 0 },
+        assignment: 'assign-1',
+        workspaceId: 'proj',
+        workspaceRoot: '/tmp/proj',
+        workspaceEpoch: 0,
+        toolchain: 'bash',
+        policy: config.toolchains.bash,
+        user: config.user,
+        network: 'none',
+        scopes: [],
+    })
+    const fpBase = fingerprintContainer(base)
+    assert.equal(fpBase, fingerprintContainer({ ...base }))
+    assert.notEqual(fpBase, fingerprintContainer({ ...base, assignment: 'assign-2' }))
+    assert.notEqual(
+        fpBase,
+        fingerprintContainer({ ...base, toolchain: 'python', image: config.toolchains.python.image }),
+    )
+    assert.notEqual(fpBase, fingerprintContainer({ ...base, network: 'bridge' }))
+    assert.notEqual(fpBase, fingerprintContainer({ ...base, memoryMb: 1024 }))
+    assert.notEqual(fpBase, fingerprintContainer({ ...base, workspaceEpoch: 1 }))
+    assert.notEqual(
+        fpBase,
+        fingerprintContainer({
+            ...base,
+            scopes: [{ scope: 'src', hostPath: '/tmp/proj/src', containerPath: '/workspace/src' }],
+        }),
+    )
+})
+
+test('buildCreateArgs and buildExecCommand enforce hardened Docker flags and independent toolchains', () => {
+    const config = sandboxConfigSchema.parse({
+        enabled: true,
+        toolchains: {
+            python: { memory_mb: 768, cpus: 2, pids_limit: 96, allow_network: true },
+            node: { memory_mb: 256, tmpfs_mb: 32 },
+        },
+    })
+    const spec = buildContainerSpec({
+        owner: { kind: 'worker', slot: 1 },
+        assignment: 'assign-1',
+        workspaceId: 'proj',
+        workspaceRoot: '/data/workspaces/proj',
+        workspaceEpoch: 0,
+        toolchain: 'python',
+        policy: config.toolchains.python,
+        user: config.user,
+        network: 'none',
+        scopes: collapseScopes([
+            { scope: 'src', hostPath: '/data/workspaces/proj/src', containerPath: '/workspace/src' },
+        ]),
+    })
+    const args = buildCreateArgs(spec, hashHomeDirectory('/data'), 'inst-1')
+    assert(args.includes('--init'))
+    assert(args.includes('--read-only'))
+    assert(args.includes('--cap-drop=ALL'))
+    assert(args.includes('--security-opt=no-new-privileges:true'))
+    assert(args.includes('--network'))
+    assert.equal(args[args.indexOf('--network') + 1], 'none')
+    assert.equal(args[args.indexOf('--memory') + 1], '768m')
+    assert.equal(args[args.indexOf('--memory-swap') + 1], '768m')
+    assert.equal(args[args.indexOf('--pids-limit') + 1], '96')
+    assert(args.includes('type=bind,source=/data/workspaces/proj,target=/workspace,readonly'))
+    assert(args.includes('type=bind,source=/data/workspaces/proj/src,target=/workspace/src'))
+
+    assert.deepEqual(buildExecCommand({ toolchain: 'bash', command: 'echo hi' }), {
+        argv: ['bash', '-s'],
+        stdin: 'echo hi\n',
+    })
+    assert.deepEqual(buildExecCommand({ toolchain: 'python', code: 'print(1)', args: ['a'] }), {
+        argv: ['python3', '-', 'a'],
+        stdin: 'print(1)',
+    })
+    assert.deepEqual(buildExecCommand({ toolchain: 'node', file: '/workspace/app.js', args: ['--x'] }), {
+        argv: ['node', '/workspace/app.js', '--x'],
+        stdin: '',
+    })
+    assert.deepEqual(requiredToolchainGrants('bash', [], false), ['sandbox.exec.bash'])
+    assert.deepEqual(requiredToolchainGrants('python', ['src'], false), [
+        'sandbox.exec.python',
+        'sandbox.write.python',
+    ])
+    assert.deepEqual(requiredToolchainGrants('node', ['src'], true), [
+        'sandbox.exec.node',
+        'sandbox.write.node',
+        'sandbox.network.node',
+    ])
+})

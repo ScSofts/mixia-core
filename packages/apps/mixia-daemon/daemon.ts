@@ -1,9 +1,11 @@
+import type { DockerClient } from 'mixia-sandbox'
 import { loadDaemonConfig, type DaemonConfigOverrides, type LoadedDaemonConfig } from './config/load.js'
 import { createGateway, type DaemonGateway } from './gateway/http.js'
 import { defaultCoreEntry } from './init/home.js'
 import { createLogStore, type DaemonLogger } from './logging/store.js'
 import type { Reconciler } from './supervisor/reconcile.js'
 import { createRecoveryStore, type RecoveryStore } from './supervisor/recovery.js'
+import { createDaemonSandboxController } from './supervisor/sandbox.js'
 import { createSupervisor, type Supervisor } from './supervisor/supervisor.js'
 import { createVersionRegistry, type VersionRegistry } from './versions/registry.js'
 
@@ -14,6 +16,7 @@ export interface CreateDaemonOptions extends DaemonConfigOverrides {
     baseEnv?: NodeJS.ProcessEnv
     kernelEntry?: URL
     workerEntry?: URL
+    dockerClient?: DockerClient
 }
 
 /** Complete running or stoppable mixia-daemon instance combining supervisor and HTTP/WS gateway. */
@@ -44,6 +47,33 @@ export async function createDaemon(options: CreateDaemonOptions): Promise<MixiaD
     const recovery = await createRecoveryStore(config.paths.stateFile)
 
     const gatewayRef: { current?: DaemonGateway } = {}
+    const supervisorRef: { current?: Supervisor } = {}
+    const sandbox = createDaemonSandboxController({
+        config: config.sandbox,
+        dataDir: config.paths.root,
+        docker: options.dockerClient,
+        logger,
+        /** Publish a daemon.event notification when a container teardown fails and quarantines. */
+        onQuarantine: (entry) => {
+            gatewayRef.current?.hub.publishDaemon({
+                type: 'sandbox_quarantined',
+                time: Date.now(),
+                state: supervisorRef.current?.status().state ?? 'ready',
+                reason: entry.reason,
+                quarantine: entry,
+            })
+        },
+        /** Publish a daemon.event notification after orphan container reconciliation runs. */
+        onReconciled: (summary, reason) => {
+            gatewayRef.current?.hub.publishDaemon({
+                type: 'sandbox_reconciled',
+                time: Date.now(),
+                state: supervisorRef.current?.status().state ?? 'reconciling',
+                reason,
+                cleaned: summary.cleaned,
+            })
+        },
+    })
     const supervisor = createSupervisor({
         dataDir: config.paths.root,
         config: config.supervisor,
@@ -53,6 +83,7 @@ export async function createDaemon(options: CreateDaemonOptions): Promise<MixiaD
         baseEnv: options.baseEnv,
         kernelEntry: options.kernelEntry,
         workerEntry: options.workerEntry,
+        sandbox,
         logger,
         observers: {
             /** Broadcast daemon lifecycle events to subscribed WebSocket clients. */
@@ -61,6 +92,7 @@ export async function createDaemon(options: CreateDaemonOptions): Promise<MixiaD
             onRuntimeEvent: (event) => gatewayRef.current?.hub.publishRuntime(event),
         },
     })
+    supervisorRef.current = supervisor
 
     const gateway = await createGateway({
         network: config.network,

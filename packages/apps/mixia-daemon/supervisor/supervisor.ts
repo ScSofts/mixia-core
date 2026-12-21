@@ -1,3 +1,4 @@
+import type { SandboxStatusSnapshot } from 'mixia-sandbox'
 import type { CoreVersionTarget } from '../versions/registry.js'
 import type { Supervisor, SupervisorOptions } from './contracts.js'
 import { createSupervisorControls } from './controls.js'
@@ -24,9 +25,19 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
     const serialize = createSerializer()
     const reconcilers: Reconciler[] = [
         createStaleLeaseReconciler(),
+        ...(options.sandbox ? [options.sandbox.reconciler] : []),
         createInterruptedSessionReconciler(options.recovery),
         ...(options.reconcilers ?? []),
     ]
+
+    const disabledSandbox: SandboxStatusSnapshot = {
+        enabled: false,
+        healthy: true,
+        active_containers: 0,
+        quarantined_count: 0,
+        containers: [],
+        quarantined: [],
+    }
 
     let state: SupervisorState = 'stopped'
     let current: ManagedCoreProcess | undefined
@@ -38,7 +49,12 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
 
     /** Choose a severity level matching the operational significance of one daemon event. */
     function eventLevel(type: DaemonEvent['type']) {
-        if (type === 'core_crashed' || type === 'core_degraded' || type === 'recovery_write_failed') {
+        if (
+            type === 'core_crashed' ||
+            type === 'core_degraded' ||
+            type === 'recovery_write_failed' ||
+            type === 'sandbox_quarantined'
+        ) {
             return 'error' as const
         }
         if (type === 'core_restarting' || type === 'session_interrupted') {
@@ -148,6 +164,7 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
             baseEnv: options.baseEnv,
             kernelEntry: options.kernelEntry,
             workerEntry: options.workerEntry,
+            sandbox: options.sandbox,
             logger: options.logger,
             reconcilers,
             recovery: options.recovery,
@@ -253,7 +270,15 @@ export function createSupervisor(options: SupervisorOptions): Supervisor {
                 missedHeartbeats: monitor?.missedCount() ?? 0,
                 metrics: recoveryLoop.snapshot(),
                 recoverableSessions: options.recovery.list().length,
+                sandbox: options.sandbox?.status() ?? disabledSandbox,
             }),
+        /** Return the detailed sandbox status snapshot including active and quarantined containers. */
+        sandboxStatus: () => options.sandbox?.status() ?? disabledSandbox,
+        /** Reconcile orphaned Docker containers and clear resolved quarantine entries. */
+        reconcileSandbox: () =>
+            options.sandbox
+                ? options.sandbox.reconcile('manual')
+                : Promise.resolve({ cleaned: 0, cleared_quarantine: 0, remaining_quarantine: 0 }),
         /** Return the currently running core version ID, if any. */
         runningVersionId: () => current?.versionId,
         /** Return recent bounded stderr diagnostic lines from the active or previous child. */

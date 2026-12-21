@@ -1,9 +1,11 @@
 import { assignmentSchema, validate, viewDefaults, type ViewPolicy, type ViewRecord } from '../schema.js'
 import { check, errorText, isRuntimeError } from '../common.js'
 import type {
+    Args,
     Assignment,
     AgentFactory,
     Delivery,
+    ExecutionLifecycleHooks,
     Limits,
     LogSink,
     MessageList,
@@ -47,6 +49,8 @@ export interface Hooks {
     infer: Infer
     release: (s: State) => void
     call: Call
+    execution?: ExecutionLifecycleHooks
+    isNonParkable?: (name: string, args: Args) => boolean
     process?: ProcessHooks
 }
 
@@ -67,11 +71,12 @@ export function createEngine(
     /** Start cancellation of every direct child and return the cleanup promises. */
     const stopChildren = (state: State) => reg.children(state).map((child) => stop(child))
 
-    /** Close live embedded assignments before publishing outcomes or releasing locks. */
+    /** Close live assignments and external execution containers before releasing locks. */
     async function release(s: State) {
         if (!hooks.process) {
             await scheduler.close(s.task.tid)
         }
+        await hooks.execution?.onTaskStop?.(s.task.tid, s.execution?.owner)
         hooks.release(s)
     }
 
@@ -130,6 +135,7 @@ export function createEngine(
             config: hooks.process.config,
             limits,
             init: hooks.process.init,
+            execution: hooks.execution,
             onLog: hooks.process.onLog,
             bridge: {
                 reg,
@@ -142,6 +148,7 @@ export function createEngine(
                 releaseLocks: hooks.release,
                 buildAuthority: hooks.process.buildAuthority,
                 buildAssign: hooks.process.buildAssign,
+                isNonParkable: hooks.isNonParkable,
             },
         })
     }
@@ -218,6 +225,7 @@ export function createEngine(
                     .map((s) => stop(s)),
             )
                 .then(() => processPool?.closeIdle())
+                .then(() => hooks.execution?.close?.())
                 .then(() => undefined)
             return closing
         },

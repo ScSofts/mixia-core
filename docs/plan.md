@@ -16,7 +16,7 @@ defines the messages exchanged with clients.
 
 ## 14. Project structure
 
-The nine Yarn Classic workspaces are grouped by architectural layer (`packages/core/*`,
+The ten Yarn Classic workspaces are grouped by architectural layer (`packages/core/*`,
 `packages/packs/*`, `packages/providers/*`, `packages/apps/*`) with strict TypeScript
 project references. Each package exposes its public API through `index.ts`.
 
@@ -28,6 +28,7 @@ project references. Each package exposes its public API through `index.ts`.
 | `mixia-config` | `packages/core/mixia-config` | Runtime configuration loading, TOML decoding/validation, worker/skill discovery and the authorized `config.global` pack. |
 | `mixia-fs` | `packages/packs/mixia-fs` | `tools` contains file operations, locks and asset verification. |
 | `mixia-share` | `packages/packs/mixia-share` | `transfer` determines the direction and permissions for cross-workspace transfers. |
+| `mixia-sandbox` | `packages/packs/mixia-sandbox` | Docker-backed Bash, Python and Node.js sandbox execution, slot/kernel container lifecycle, write-scope mount enforcement, quarantine ledger and pre-spawn orphan reconciler. |
 | `mixia-openai` | `packages/providers/mixia-openai` | `provider` converts model requests, validates responses and reports usage. |
 | `mixia-cli` | `packages/apps/mixia-cli` | Lean headless JSON-RPC 2.0 core stdio server (`mixia-rpc`), process lease and API method wiring. |
 | `mixia-daemon` | `packages/apps/mixia-daemon` | Local management (`init`, `run`, `status`, `restart`, `stop`), `daemon.toml`, bearer auth, core version registry/switcher, process supervision, crash recovery and multi-client HTTP + WebSocket gateway. |
@@ -136,11 +137,11 @@ and [write scopes](design/access.md#10-file-locking).
 | 9.0 | Align the design around independent environments and daemon supervision. |
 | 9.1 | Reserve filesystem writes atomically. Conflicts leave no changes or partial locks. Preserve explicit task locks. |
 | 9.1a | Local CLI agent processes and a shared worker pool. Verify one-slot delegation, deadlock detection, fair admission, resizing and isolated crashes. |
-| 9.2 | Inject execution contracts into core. Verify authorization, cancellation and cleanup with a fake adapter. |
+| 9.2 | **Done.** Injected typed execution lifecycle hooks (`ExecutionLifecycleHooks`, `ContainerOwnerKey`, non-parkable execution guards and workspace-replace invalidation) into `mixia-core`, verified with fake adapters. |
 | 9.3 | **Done.** Extracted `mixia-rpc` with capability negotiation (`rpc.hello`), bounded bidirectional calls, deadlines, `rpc.cancel`, backpressure and backwards compatibility for existing clients. |
 | 9.4 | **Done.** Built `mixia-daemon` with home initialization (`init`), supervision, heartbeats, backoff/circuit breaker, reconcilers, interrupted-session recovery without side-effect replay, version registry/switching with rollback, transport environment filtering and authenticated multi-client HTTP + WebSocket gateway. |
-| 9.5 | Add `mixia-sandbox` with Bash. Verify read-only defaults, writable scopes, mount replacement and descendant termination. |
-| 9.6 | Add Python and Node.js with independent resource and network policies. Verify incompatible tasks cannot share containers. |
+| 9.5 | **Done.** Added `mixia-sandbox` with Bash, read-only workspace defaults, protected `WORKSPACE.md` / `workspace-config.toml`, atomic `lock_scopes` submounts, kernel read-only sandboxes, merge mount invalidation, descendant termination, quarantine and pre-spawn Docker reconciliation. |
+| 9.6 | **Done.** Added Python (`sandbox.python`) and Node.js (`sandbox.node`) alongside Bash with independent image, resource and network policies and strict compatibility fingerprinting preventing incompatible container sharing. |
 | 9.7 | Introduce Git worktrees. Preserve uncommitted changes, lineage, protected files and merge conflict semantics. |
 | 9.8 | Broker host operations through `mixia-host` with explicit grants, cancellation and audit records. |
 
@@ -210,7 +211,7 @@ acceptance criteria. Run the focused unit tests with `yarn test` after implement
 | Host modifies a locked global file | Receive `LOCKED`, wait or cancel the owner, then retry |
 | A move conflicts at its second path | Neither tree changes and no partial reservation remains |
 | A task writes under its own directory lock | Operation finishes while the task retains its lock |
-| A sandbox execution is cancelled (planned) | Stop descendants and revoke mounts before releasing scopes |
+| A sandbox execution is cancelled | Stop descendants and revoke mounts (or quarantine) before releasing scopes |
 | Parent kills a nested task | Descendants terminate and locks are released |
 | Worker submits incomplete work | Parent requests revision using the same `tid` |
 | Workspace is forked | Files are copied without active tasks |

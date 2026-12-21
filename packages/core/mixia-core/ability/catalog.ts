@@ -18,6 +18,7 @@ const packSchema = z.strictObject({
             description: nonempty,
             parameters: z.instanceof(z.ZodObject),
             presets: identifier.array().optional(),
+            parkable: z.boolean().optional(),
             grants: stringsSchema.min(1).array().min(1),
             requires: callable<ToolDefinition['requires']>(),
             execute: callable<ToolDefinition['execute']>(),

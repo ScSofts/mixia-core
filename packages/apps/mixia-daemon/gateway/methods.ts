@@ -106,6 +106,16 @@ export function createDaemonRouter(deps: DaemonMethodDependencies) {
             }
             return deps.logger.read(query)
         },
+        /** Return detailed sandbox health, active container metadata and quarantined slots. */
+        'daemon.sandbox.status': (params) => {
+            parseParams(empty, params)
+            return deps.supervisor.sandboxStatus()
+        },
+        /** Reconcile orphaned Docker containers and clear resolved quarantine markers. */
+        'daemon.sandbox.reconcile': (params) => {
+            parseParams(empty, params)
+            return deps.supervisor.reconcileSandbox()
+        },
         /** Drain current core, switch to another registered version and rollback on startup failure. */
         'daemon.version.switch': (params) => {
             const input = parseParams(switchParam, params)

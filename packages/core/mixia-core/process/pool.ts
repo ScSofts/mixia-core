@@ -1,10 +1,12 @@
 import { check } from '../common.js'
 import type {
     AgentRole,
+    ExecutionLifecycleHooks,
     Limits,
     LogSink,
     ProcessAgentsConfig,
     ProcessInventory,
+    SlotReleaseReason,
     WorkerPoolStatus,
 } from '../contracts.js'
 import type { CompactOptions } from '../schema/context.js'
@@ -12,14 +14,21 @@ import type { BatchContextSyscall } from '../syscall/names.js'
 import type { State } from '../task/state.js'
 import { runProcessSession, type BridgeContext, type ProcessSession } from './bridge.js'
 import { spawnAgentProcess, type ManagedAgentProcess } from './child.js'
+import { runKernelProcess, type KernelRecord } from './kernel-run.js'
 import { logProcessSpawn } from './log-pipe.js'
 import type { InitMessage } from './protocol.js'
-import { awaitReady, createWorkerQueue, projectInventory } from './queue.js'
-
-interface KernelRecord {
-    state: State
-    proc: ManagedAgentProcess
-}
+import {
+    awaitReady,
+    buildExecutionContext,
+    cleanupSlotEnvironment,
+    countBusySlots,
+    createWorkerQueue,
+    excessIdleSlots,
+    nextSlotIndex,
+    projectInventory,
+    releaseReasonForOutcome,
+    selectIdleSlot,
+} from './queue.js'
 
 interface WorkerSlot {
     slot: number
@@ -38,6 +47,7 @@ export interface ProcessPoolDependencies {
     limits: Limits
     init: () => InitTemplate
     bridge: Omit<BridgeContext, 'shouldYield' | 'hasWaitingWorker'>
+    execution?: ExecutionLifecycleHooks
     onLog?: LogSink
 }
 
@@ -66,35 +76,36 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
     /** Report aggregate worker pool capacity without leaking task or context details. */
     function status(): WorkerPoolStatus {
         const live = liveSlots()
-        const busy = live.filter((slot) => Boolean(slot.busy)).length
-        return { maximum, allocated: live.length, busy }
+        return { maximum, allocated: live.length, busy: countBusySlots(live) }
     }
 
     /** Report live managed kernel processes, worker slots and pool capacity for daemon inspection. */
     function processes(): ProcessInventory {
-        return projectInventory(kernels.values(), liveSlots(), status())
+        return projectInventory(kernels.values(), liveSlots(), status(), deps.execution?.describeOwner)
     }
 
-    /** Choose the lowest unused numeric worker slot index. */
-    function nextSlotIndex() {
-        let slot = 0
-        while (workers.has(slot)) {
-            slot++
-        }
-        return slot
-    }
-
-    /** Close one worker process gracefully or forcefully and reclaim its slot on exit. */
-    function retireSlot(slot: WorkerSlot, force = false) {
+    /** Close one worker process and its slot container cleanly before reclaiming the slot. */
+    function retireSlot(
+        slot: WorkerSlot,
+        force = false,
+        reason: SlotReleaseReason = 'retired',
+        cleaned = false,
+    ) {
         if (slot.closing) {
             return slot.closing
         }
         clearTimeout(slot.timer)
         slot.busy = undefined
-        slot.closing = (force ? slot.proc.kill() : slot.proc.gracefulClose()).finally(() => {
-            workers.delete(slot.slot)
-            drainQueue()
-        })
+        const closeProc = force ? slot.proc.kill() : slot.proc.gracefulClose()
+        const closeEnv = cleaned
+            ? Promise.resolve(true)
+            : cleanupSlotEnvironment(deps.execution, slot.slot, reason)
+        slot.closing = Promise.all([closeProc, closeEnv])
+            .then(() => undefined)
+            .finally(() => {
+                workers.delete(slot.slot)
+                drainQueue()
+            })
         return slot.closing
     }
 
@@ -110,24 +121,16 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
 
     /** Retire idle worker slots above the live maximum capacity, highest slot index first. */
     function reclaimExcess() {
-        const live = liveSlots()
-        const excess = live.length - maximum
-        if (excess <= 0) {
-            return
-        }
-        live.filter((slot) => !slot.busy)
-            .sort((a, b) => b.slot - a.slot)
-            .slice(0, excess)
-            .forEach((slot) => void retireSlot(slot, false))
+        excessIdleSlots(liveSlots(), maximum).forEach((slot) => void retireSlot(slot, false))
     }
 
     /** Pick an existing idle warm worker process or fork a fresh one within capacity. */
     function claimSlot(state: State): WorkerSlot | undefined {
         const live = liveSlots()
-        if (live.filter((slot) => Boolean(slot.busy)).length >= maximum) {
+        if (countBusySlots(live) >= maximum) {
             return undefined
         }
-        const idle = live.filter((slot) => !slot.busy).sort((a, b) => a.slot - b.slot)[0]
+        const idle = selectIdleSlot(live)
         if (idle) {
             clearTimeout(idle.timer)
             idle.busy = { state }
@@ -136,7 +139,7 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
         if (workers.size >= maximum) {
             return undefined
         }
-        const index = nextSlotIndex()
+        const index = nextSlotIndex(workers)
         const proc = spawnAgentProcess(
             deps.config.worker,
             initMessage('worker'),
@@ -167,10 +170,11 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
         }
     }
 
-    /** Return a worker process to the idle pool (or retire it on error, shrink or idle timeout). */
-    function releaseSlot(slot: WorkerSlot, discard: boolean) {
-        if (discard || slot.proc.isStopped()) {
-            void retireSlot(slot, true)
+    /** Return a worker process to the idle pool after host slot cleanup (or retire on failure). */
+    async function releaseSlot(slot: WorkerSlot, discard: boolean, reason: SlotReleaseReason) {
+        const cleaned = await cleanupSlotEnvironment(deps.execution, slot.slot, reason)
+        if (discard || !cleaned || slot.proc.isStopped()) {
+            await retireSlot(slot, true, reason, true)
             return
         }
         slot.busy = undefined
@@ -187,9 +191,7 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
     const bridgeContext: BridgeContext = {
         ...deps.bridge,
         /** Yield a worker at turn boundaries when pool capacity shrank or another family waits. */
-        shouldYield: (s) =>
-            liveSlots().filter((slot) => Boolean(slot.busy)).length > maximum ||
-            queue.hasOtherFamily(s.task.kernel_tid),
+        shouldYield: (s) => countBusySlots(liveSlots()) > maximum || queue.hasOtherFamily(s.task.kernel_tid),
         /** Report whether any worker tasks are queued waiting for a reusable worker slot. */
         hasWaitingWorker: queue.hasWaiting,
     }
@@ -200,15 +202,17 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
         try {
             await awaitReady(slot.proc, s.controller.signal)
         } catch (error) {
-            releaseSlot(slot, true)
+            await releaseSlot(slot, true, 'failed')
             throw error
         }
         const session = runProcessSession(slot.proc, s, bridgeContext)
+        s.execution = buildExecutionContext(s, session.assignment, slot.slot)
         slot.busy = { state: s, session }
         sessions.set(s.task.tid, session)
         const outcome = await session.finished
         sessions.delete(s.task.tid)
-        releaseSlot(slot, outcome.kind === 'failed' || outcome.kind === 'cancelled')
+        const discard = outcome.kind === 'failed' || outcome.kind === 'cancelled'
+        await releaseSlot(slot, discard, releaseReasonForOutcome(outcome.kind))
         if (outcome.kind === 'failed') {
             throw outcome.error
         }
@@ -227,38 +231,16 @@ export function createProcessPool(deps: ProcessPoolDependencies) {
     }
 
     /** Run one root kernel task inside its own dedicated kernel child process. */
-    async function runKernel(s: State) {
-        const proc = spawnAgentProcess(
-            deps.config.kernel,
-            initMessage('kernel'),
-            deps.config.deadlineMs,
-            {
-                /** Reject unsolicited frames before the kernel session attaches. */
-                onMessage: () => void proc.kill(),
-                /** Startup failures propagate through awaitReady. */
-                onFailure: () => undefined,
-            },
-            { onLog: deps.onLog },
-        )
-        kernels.set(s.task.tid, { state: s, proc })
-        logProcessSpawn(deps.onLog, 'kernel', proc.pid, s.task.tid, s.task.kernel_tid, {
-            workspace_id: s.task.workspace_id,
+    const runKernel = (s: State) =>
+        runKernelProcess(s, {
+            config: deps.config,
+            init: initMessage('kernel'),
+            bridge: bridgeContext,
+            kernels,
+            sessions,
+            execution: deps.execution,
+            onLog: deps.onLog,
         })
-        try {
-            await awaitReady(proc, s.controller.signal)
-            const session = runProcessSession(proc, s, bridgeContext)
-            sessions.set(s.task.tid, session)
-            const outcome = await session.finished
-            sessions.delete(s.task.tid)
-            if (outcome.kind === 'failed') {
-                throw outcome.error
-            }
-        } finally {
-            sessions.delete(s.task.tid)
-            await proc.gracefulClose()
-            kernels.delete(s.task.tid)
-        }
-    }
 
     /** Resize maximum worker process capacity and retire excess idle slots cleanly. */
     function resize(size: number) {
