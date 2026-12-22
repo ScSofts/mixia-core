@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { hostDefaults } from 'mixia-config'
 import { LOG_LEVELS, workspaceId } from 'mixia-core'
+import { defaultSandboxConfig, sandboxConfigSchema, type SandboxConfig } from 'mixia-sandbox'
 import { rpcError } from 'mixia-rpc'
 import { stringify } from 'smol-toml'
 import { isLoopbackHost } from '../security/auth.js'
@@ -72,6 +73,7 @@ export const daemonTomlSchema = z.strictObject({
     network: networkSchema.default(() => networkSchema.parse({})),
     supervisor: supervisorSchema.default(() => supervisorSchema.parse({})),
     logging: loggingSchema.default(() => loggingSchema.parse({})),
+    sandbox: sandboxConfigSchema.default(() => defaultSandboxConfig()),
 })
 
 /** Validated network listener and WebSocket gateway settings. */
@@ -82,6 +84,9 @@ export type SupervisorConfig = z.infer<typeof supervisorSchema>
 
 /** Validated centralized rotating file logging settings. */
 export type LoggingConfig = z.infer<typeof loggingSchema>
+
+/** Validated Docker sandbox execution policy settings. */
+export type { SandboxConfig }
 
 /** Validated root daemon.toml configuration structure. */
 export type DaemonTomlConfig = z.infer<typeof daemonTomlSchema>
@@ -105,6 +110,7 @@ export function resolveDaemonSettings(options: DaemonSettingsOverrides, base = d
         },
         supervisor: { ...base.supervisor, workspace: options.workspace ?? base.supervisor.workspace },
         logging: base.logging,
+        sandbox: base.sandbox,
     })
     if (!parsed.success) {
         throw rpcError('CONFIG', parsed.error.issues[0]?.message ?? 'Invalid daemon configuration')

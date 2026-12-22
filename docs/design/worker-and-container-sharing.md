@@ -30,9 +30,12 @@ Direct manager (mixia-daemon + mixia-core, or standalone mixia-cli)
 - Dedicated kernel processes (`serveKernel` / `kernel.ts`) and reusable worker
   processes (`serveWorker` / `worker.ts`) each run their own agent loop, assemble
   prompts, run compaction and local `context-*` recall over their own conversation
-  state, and invoke model adapters directly. All non-context syscalls (`spawn`,
-  `wait`, `send`, `kill`, `call`, `call-batch`, `batch`, `ability-*`, `knowledge-*`,
-  `todo-*`, `view-*`) are validated and executed by the manager over private IPC.
+  state, handle live `model_switch` control pushes (compacting against the target
+  model's context window before updating active `model` and `generation` and syncing
+  `through`), and invoke the multi-model provider router directly. All non-context
+  syscalls (`spawn`, `wait`, `send`, `kill`, `call`, `call-batch`, `batch`,
+  `ability-*`, `knowledge-*`, `todo-*`, `view-*`) are validated and executed by the
+  manager over private IPC.
 - When an idle worker process receives an assignment, it replaces its conversation
   context, preset, model and ability permissions completely before running inference.
   When it completes, yields or cooperatively parks on a blocking syscall (`wait`,
@@ -93,18 +96,74 @@ child join before registering the requester's edge to the approving agent.
 External user decisions have no task owner. These checks cover runtime-visible
 dependencies and cannot infer waits inside arbitrary tools or remote services.
 
-## Planned containers
+## Docker sandbox containers (`mixia-sandbox`)
 
-Associate **one runtime container with each worker slot** when the sandbox is
-introduced. Several commands can use the same approved toolchain, such as
-Bash, Node.js and Python. Keep the agent process and its credentials outside
-the sandbox. Rebuild the environment on reassignment or incompatible policy
-changes. Preserve authorized artifacts in the workspace and treat scratch
-state as disposable.
+`mixia-daemon` always activates `mixia-sandbox` (configured under `[sandbox]` in
+`daemon.toml`), associating **one hardened Docker container with each occupied worker
+slot** (`worker:<slot>`) and **one strictly read-only workspace container with each
+active kernel** (`kernel:<tid>`, allowing writable container-internal `/tmp` and
+`/scratch` `tmpfs` while rejecting any non-empty `lock_scopes`). Every container mounts
+the active project workspace at `/workspace` (read-only by default) and connects the
+shared `global` workspace read-only at `/global` so reusable libraries and assets are
+available across workspaces without relying on ephemeral container state. Bash, Python
+and Node.js toolchains share the container lifecycle engine with independent image,
+resource and network policies. The agent process and its credentials stay on the host
+outside the container. Containers are reused only when the compatibility
+fingerprint (owner, assignment, workspace, global root, mount epoch, toolchain, image,
+network mode, resource caps and canonical `lock_scopes`) matches exactly;
+otherwise the container is destroyed and recreated.
 
-Before reclaiming a slot, stop all command descendants and remove writable
-mounts before releasing write locks. Quarantine uncertain cleanup until daemon
-reconciliation. A worker that still owns a live execution cannot park until
-that execution has drained. Long-running services need separate admission
-limits. See [execution policy](access.md#76-planned-execution-environments)
-and [issue #2](https://github.com/ScSofts/mixia-core/issues/2).
+Before reclaiming a slot or releasing write locks after cancellation, revocation,
+timeout or stray background descendants, the sandbox kills and removes the
+container (revoking writable mounts). Failed teardown quarantines the affected
+owner and write scopes until daemon reconciliation (`pre_spawn` or
+`daemon.sandbox.reconcile`) confirms container removal. A worker executing a
+non-parkable sandbox tool cannot cooperatively park until the execution and
+teardown drain. See [execution policy](access.md#76-execution-environments).
+
+### Sandbox RO ↔ RW switching benchmarks
+
+Measured on 2026-12-21 against WSL2 (`Ubuntu-24.04`), Docker Engine `29.10.1`
+(cgroup v2 with memory, swap and PID limits enabled) and `node:16-bullseye` using
+hardened container flags (`--init`, `--read-only`, `--cap-drop=ALL`,
+`--security-opt=no-new-privileges:true`, `--user 65532:65532`, `--network none`,
+`--tmpfs /tmp`, `--tmpfs /scratch`).
+
+| Mode / Architecture | Cold start | Warm reuse | Switch RO → RW | Swap RW(a) → RW(b) | Switch RW → RO |
+|---|---|---|---|---|---|
+| **Windows Node → `wsl.exe docker` CLI + recreate** (5 rounds) | `1097 ms` | `634 ms` | `1694 ms` | — | `1634 ms` |
+| **Native WSL2 `docker` CLI + recreate** (5 rounds) | `424 ms` | `312 ms` | `1363 ms` | — | `1409 ms` |
+| **`mixia-runtime` container (`socket` + `recreate`)** (10 rounds) | `252 ms` | `59.7 ms` | `392.3 ms` | `376.5 ms` | `384.7 ms` |
+| **`mixia-runtime` container (`socket` + `rslave`)** (10 rounds) | `288 ms` | `58.8 ms` | **`62.7 ms`** (`56.8–70.3 ms`) | **`63.4 ms`** (`58.5–70.9 ms`) | **`61.8 ms`** (`56.9–72.5 ms`) |
+
+- **Production speedup (`mixia-runtime` container):** Running `mixia-daemon` inside
+  the persistent Linux `mixia-runtime` container (`transport = "auto"` → Unix socket
+  `/var/run/docker.sock`, `mount_mode = "auto"` → Linux `rslave`) cuts RO ↔ RW
+  switching from **`1694 ms` → `62.7 ms` (~27× faster)** vs. Windows→WSL2 CLI
+  recreation, **~22× faster** vs. native Linux CLI recreation, and **~6.3× faster**
+  vs. Docker-socket container recreation, adding only **~3–4 ms** over warm same-mode
+  reuse while keeping the exact same sibling container and PID 1.
+- **Pure host mount toggle:** `mount --bind` (RO → RW) averaged **`1.7 ms`**
+  (`1.4–2.2 ms`) and `umount` (RW → RO) averaged **`1.8 ms`** (`1.5–2.0 ms`).
+- **Verified `rslave` security invariants and caveats:**
+  - Because Linux `MS_REMOUNT | MS_BIND | MS_RDONLY` does not propagate across
+    shared peer groups, the sibling container's `/workspace` bind mount itself MUST
+    set `ReadOnly: true` alongside `BindOptions.Propagation = "rslave"`. New `rw`
+    submounts bound under `<dataDir>/.sandbox-mounts/<owner>/<scope>` then propagate
+    into `/workspace/<scope>` as writable while `/workspace` and `WORKSPACE.md`
+    remain kernel-enforced read-only regardless of file ownership.
+  - A stray background process holding a working directory or open descriptor inside
+    a writable scope causes `umount` to fail with `EBUSY` (`target is busy`) and
+    raises `docker top` above the idle ceiling (`> 2`). `mixia-sandbox` retains
+    `hasStrayDescendants` and falls back to container teardown + stage unmount on
+    `EBUSY`, timeout or abort before releasing write locks.
+  - `onSlotRelease(slot, 'idle')` unmounts writable scopes in place and keeps the
+    warm container in read-only mode until `container_idle_ms` expires (destroying
+    immediately if `umount` fails).
+  - Live `rslave` mounts require host Linux `CAP_SYS_ADMIN` (plus an `rshared`
+    volume mount when `mixia-daemon` runs inside Docker) and only switch
+    `lock_scopes`; toolchain/image, network or resource-cap changes still recreate
+    the container. With the default `sandbox.user = "auto"`, non-root POSIX hosts
+    automatically run containers as the host's own unprivileged `uid:gid`, while
+    root-hosted daemons (`mixia-runtime`) keep containers unprivileged at
+    `65532:65532` and align writable `lock_scopes` ownership before execution.

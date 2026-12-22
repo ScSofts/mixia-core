@@ -1,0 +1,19 @@
+services:
+    mixia-runtime:
+        build: .
+        image: mixia-runtime:local
+        container_name: mixia-runtime
+        restart: unless-stopped
+        cap_add:
+            - SYS_ADMIN
+        environment:
+            MIXIA_HOME: /var/lib/mixia
+        ports:
+            - '127.0.0.1:4789:4789'
+        volumes:
+            - /var/run/docker.sock:/var/run/docker.sock
+            - type: bind
+              source: /var/lib/mixia
+              target: /var/lib/mixia
+              bind:
+                  propagation: rshared

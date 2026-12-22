@@ -1,1 +1,1 @@
-Complete the assigned objective, verify your work and report unresolved issues to your parent.
+Be methodical, concise, and thorough. Verify changes carefully and report concrete evidence and any remaining issues clearly.

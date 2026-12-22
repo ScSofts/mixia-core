@@ -1,9 +1,7 @@
 import { check, runtimeError, uuid } from '../common.js'
-import type { Delivery, Limits } from '../contracts.js'
+import type { Args, Delivery, Limits } from '../contracts.js'
 import type { Publish } from '../event/stream.js'
 import type { ActionRunner, createDispatcher } from '../runtime/dispatch.js'
-import type { CompactOptions, CompactResult } from '../schema/context.js'
-import type { BatchContextSyscall } from '../syscall/names.js'
 import type { createTaskCalls } from '../syscall/tasks.js'
 import type { Registry, State } from '../task/registry.js'
 import type { ManagedAgentProcess } from './child.js'
@@ -12,13 +10,17 @@ import {
     applyDelta,
     assertKernelBudget,
     completeDetachedSyscall,
+    createSessionControls,
+    drainActiveSyscall,
     drainMailbox,
     failedSyscallOutcome,
     isBlockingSyscall,
+    isParkBlocked,
     replyAccept,
     replySubmit,
     replyTurnEnd,
-    sendChildContextRequest,
+    sendSyscallResult,
+    sendTurnReady,
     settleCompactResult,
     type PendingCompact,
     type SyscallOutcome,
@@ -47,12 +49,14 @@ export interface BridgeContext {
     buildAssign: (s: State, assignment: string, mailbox: Delivery[]) => AssignMessage
     shouldYield: (s: State) => boolean
     hasWaitingWorker: () => boolean
+    isNonParkable?: (name: string, args: Args) => boolean
 }
 
 interface ActiveSyscall {
     req: string
     promise: Promise<SyscallOutcome>
     detached: boolean
+    nonParkable: boolean
 }
 
 /**
@@ -64,6 +68,7 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
     const isWorker = Boolean(s.task.parent_tid)
     const compactWaiters = new Map<string, PendingCompact>()
     let settled = false
+    let terminating = false
     let submitted = false
     let parkSent = false
     let awaitingTurnStart = false
@@ -99,21 +104,36 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
         resolveFinished(outcome)
     }
 
-    /** Terminate the child process on task cancellation and settle only after exit. */
-    function onAbort() {
+    /** Stop the child process and drain any non-parkable tool cleanup before settling the session. */
+    function terminateSession(outcome: SessionOutcome) {
+        if (terminating) {
+            return
+        }
+        terminating = true
         releaseInferenceResources()
-        void proc.kill().then(() => finish({ kind: 'cancelled' }))
+        const pending = drainActiveSyscall(s, activeSyscall, outcome.kind === 'cancelled')
+        void Promise.all([proc.kill(), pending]).then(() => finish(outcome))
+    }
+
+    /** Terminate the child process on task cancellation and settle only after active tools drain. */
+    function onAbort() {
+        terminateSession({ kind: 'cancelled' })
     }
 
     /** Fail this session after a fatal child exit, timeout or protocol violation. */
     function failSession(error: Error) {
-        releaseInferenceResources()
-        void proc.kill().then(() => finish({ kind: 'failed', error }))
+        terminateSession({ kind: 'failed', error })
     }
 
-    /** Request cooperative parking if this worker is awaiting a syscall or turn admission. */
+    /** Request cooperative parking if this worker is awaiting a parkable syscall or turn admission. */
     function requestPark() {
-        if (settled || !isWorker || parkSent || (!activeSyscall && !awaitingTurnStart)) {
+        if (
+            settled ||
+            !isWorker ||
+            parkSent ||
+            isParkBlocked(s, activeSyscall?.nonParkable) ||
+            (!activeSyscall && !awaitingTurnStart)
+        ) {
             return false
         }
         parkSent = true
@@ -151,14 +171,7 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
             disarmDeadline = proc.armDeadline(() =>
                 failSession(runtimeError('TIMEOUT', 'Agent deadline exceeded')),
             )
-            proc.send({
-                type: 'turn_ready',
-                assignment,
-                turn,
-                rounds: s.task.rounds,
-                authority: ctx.buildAuthority(s),
-                mailbox,
-            })
+            sendTurnReady(proc, assignment, turn, s.task.rounds, ctx.buildAuthority(s), mailbox)
         } catch (error) {
             awaitingTurnStart = false
             if (!settled && !s.controller.signal.aborted) {
@@ -175,33 +188,26 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
 
     /** Send a settled non-detached syscall outcome back to the child's active agent loop. */
     function replySyscall(record: ActiveSyscall, req: string, outcome: SyscallOutcome) {
-        if (settled || record.detached || s.controller.signal.aborted) {
+        if (settled || terminating || record.detached || s.controller.signal.aborted || proc.isStopped()) {
             return
         }
         if (activeSyscall === record) {
             activeSyscall = undefined
         }
-        proc.send({
-            type: 'syscall_result',
-            assignment,
-            req,
-            ok: outcome.ok,
-            ...(outcome.ok ? { result: outcome.result } : { error: outcome.error }),
-            grants: outcome.grants,
-            authority: ctx.buildAuthority(s),
-        })
+        sendSyscallResult(proc, assignment, req, outcome, ctx.buildAuthority(s))
     }
 
-    /** Execute a manager-enforced syscall and cooperatively park blocking workers. */
+    /** Execute a manager-enforced syscall and cooperatively park eligible blocking workers. */
     function handleSyscall(message: Extract<ChildMessage, { type: 'syscall' }>) {
         applyDelta(s, message.delta)
+        const nonParkable = Boolean(ctx.isNonParkable?.(message.name, message.args))
         const promise = ctx.actionRunner.executeAction(s, message.call_id, message.name, message.args).then(
             ({ bounded, grants }): SyscallOutcome => ({ ok: true, result: bounded, grants }),
             (error) => failedSyscallOutcome(s, error),
         )
-        const record: ActiveSyscall = { req: message.req, promise, detached: false }
+        const record: ActiveSyscall = { req: message.req, promise, detached: false, nonParkable }
         activeSyscall = record
-        if (isWorker && (isBlockingSyscall(message.name) || ctx.hasWaitingWorker())) {
+        if (isWorker && !nonParkable && (isBlockingSyscall(message.name) || ctx.hasWaitingWorker())) {
             requestPark()
             return
         }
@@ -257,17 +263,7 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
         }
     }
 
-    /** Request manual context compaction inside the child's live conversation state. */
-    const runCompact = (options: CompactOptions) =>
-        sendChildContextRequest<CompactResult>(compactWaiters, (req) =>
-            proc.send({ type: 'compact', assignment, req, options }),
-        )
-
-    /** Execute a batch context syscall inside the child's live conversation state. */
-    const runContextOp = (name: BatchContextSyscall, args: Record<string, unknown>) =>
-        sendChildContextRequest<unknown>(compactWaiters, (req) =>
-            proc.send({ type: 'context_op', assignment, req, name, args }),
-        )
+    const controls = createSessionControls(proc, assignment, compactWaiters)
 
     /** Push updated ability permissions to the running child immediately after grant/revoke. */
     function pushAuthority() {
@@ -283,7 +279,7 @@ export function runProcessSession(proc: ManagedAgentProcess, s: State, ctx: Brid
     )
     proc.send(ctx.buildAssign(s, assignment, drainMailbox(ctx.publish, s)))
 
-    return { assignment, finished, requestPark, pushAuthority, runCompact, runContextOp }
+    return { assignment, finished, requestPark, pushAuthority, ...controls }
 }
 
 /** Handle to one active task session executing inside a kernel or worker process. */

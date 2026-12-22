@@ -1,4 +1,5 @@
 import { rpcError } from 'mixia-rpc'
+import type { SandboxStatusSnapshot } from 'mixia-sandbox'
 import type { CoreVersionTarget, VersionRegistry } from '../versions/registry.js'
 import type { RestartPolicySnapshot } from './backoff.js'
 import type { DaemonEvent, SupervisorState, SupervisorStatus, VersionSwitchResult } from './events.js'
@@ -127,6 +128,7 @@ export function buildSupervisorStatus(params: {
     missedHeartbeats: number
     metrics: RestartPolicySnapshot
     recoverableSessions: number
+    sandbox: SandboxStatusSnapshot
 }): SupervisorStatus {
     return {
         state: params.state,
@@ -143,5 +145,10 @@ export function buildSupervisorStatus(params: {
         circuit_open: params.metrics.tripped,
         recoverable_sessions: params.recoverableSessions,
         processes: params.current?.processes?.() ?? null,
+        sandbox: {
+            healthy: params.sandbox.healthy,
+            active_containers: params.sandbox.active_containers,
+            quarantined_count: params.sandbox.quarantined_count,
+        },
     }
 }

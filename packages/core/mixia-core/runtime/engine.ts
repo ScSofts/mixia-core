@@ -1,9 +1,18 @@
-import { assignmentSchema, validate, viewDefaults, type ViewPolicy, type ViewRecord } from '../schema.js'
+import {
+    assignmentSchema,
+    validate,
+    viewDefaults,
+    type ReasoningEffort,
+    type ViewPolicy,
+    type ViewRecord,
+} from '../schema.js'
 import { check, errorText, isRuntimeError } from '../common.js'
 import type {
+    Args,
     Assignment,
     AgentFactory,
     Delivery,
+    ExecutionLifecycleHooks,
     Limits,
     LogSink,
     MessageList,
@@ -32,6 +41,12 @@ export interface ProcessHooks {
     onLog?: LogSink
 }
 
+/** Optional per-task model and reasoning effort overrides passed when spawning a kernel. */
+export interface SpawnOverrides {
+    model?: string
+    reasoning_effort?: ReasoningEffort
+}
+
 /**
  * Defines the task services supplied by the host runtime.
  * Preparation precedes registration. Inference assembles the current model view.
@@ -42,11 +57,20 @@ export interface Hooks {
         input: Assignment,
         workspace: string,
         parent?: State,
-    ) => Promise<{ input: Assignment; workspace: string; model: string; history: MessageList }>
+        overrides?: SpawnOverrides,
+    ) => Promise<{
+        input: Assignment
+        workspace: string
+        model: string
+        history: MessageList
+        generation?: Args
+    }>
     authorize: (parent: State, input: Assignment) => void
     infer: Infer
     release: (s: State) => void
     call: Call
+    execution?: ExecutionLifecycleHooks
+    isNonParkable?: (name: string, args: Args) => boolean
     process?: ProcessHooks
 }
 
@@ -67,11 +91,12 @@ export function createEngine(
     /** Start cancellation of every direct child and return the cleanup promises. */
     const stopChildren = (state: State) => reg.children(state).map((child) => stop(child))
 
-    /** Close live embedded assignments before publishing outcomes or releasing locks. */
+    /** Close live assignments and external execution containers before releasing locks. */
     async function release(s: State) {
         if (!hooks.process) {
             await scheduler.close(s.task.tid)
         }
+        await hooks.execution?.onTaskStop?.(s.task.tid, s.execution?.owner)
         hooks.release(s)
     }
 
@@ -130,6 +155,7 @@ export function createEngine(
             config: hooks.process.config,
             limits,
             init: hooks.process.init,
+            execution: hooks.execution,
             onLog: hooks.process.onLog,
             bridge: {
                 reg,
@@ -142,6 +168,7 @@ export function createEngine(
                 releaseLocks: hooks.release,
                 buildAuthority: hooks.process.buildAuthority,
                 buildAssign: hooks.process.buildAssign,
+                isNonParkable: hooks.isNonParkable,
             },
         })
     }
@@ -169,10 +196,16 @@ export function createEngine(
         prior: MessageList = [],
         through = 0,
         priorViews: readonly ViewRecord[] = [],
+        overrides?: SpawnOverrides,
     ) {
         check(!closing, 'Runtime closed', 'CANCELLED')
         reg.capacity(p)
-        const init = await hooks.prepare(validate(assignmentSchema, input, 'assignment'), workspace, p)
+        const init = await hooks.prepare(
+            validate(assignmentSchema, input, 'assignment'),
+            workspace,
+            p,
+            overrides,
+        )
         check(!closing, 'Runtime closed', 'CANCELLED')
         if (p) {
             p.controller.signal.throwIfAborted()
@@ -180,6 +213,9 @@ export function createEngine(
             hooks.authorize(p, init.input)
         }
         const child = reg.add(init.input, init.workspace, init.model, prior, init.history, p, priorViews)
+        if (init.generation) {
+            child.generation = init.generation
+        }
         child.history.state.through = through
         start(child)
         return child
@@ -218,6 +254,7 @@ export function createEngine(
                     .map((s) => stop(s)),
             )
                 .then(() => processPool?.closeIdle())
+                .then(() => hooks.execution?.close?.())
                 .then(() => undefined)
             return closing
         },
@@ -228,6 +265,9 @@ export function createEngine(
         /** Run manual context compaction inside an active child process when running. */
         compactLive: (tid: string, options: Parameters<NonNullable<typeof processPool>['compactLive']>[1]) =>
             processPool?.compactLive(tid, options),
+        /** Switch model or reasoning effort inside an active child process when running. */
+        switchModelLive: (tid: string, model: string, generation: Args, compact: boolean) =>
+            processPool?.switchModelLive(tid, model, generation, compact),
         spawn,
         stop,
         /** Resolve the current task outcome once it is submitted or terminal. */

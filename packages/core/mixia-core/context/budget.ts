@@ -16,12 +16,16 @@ export function tokenCounter(options: Settings, model: string) {
 
 /**
  * Reserve space for instructions, tools, framing and output before selecting history.
+ * Resolves per-model `context_window` and `reserve_tokens` before falling back to global settings.
  * Uses tokens with a window and UTF-16 units otherwise. Raises LIMIT on overflow.
  */
 export function budget(options: Settings, model: string, header: MessageList, tools: ToolSchema[]) {
     const config = options.context
+    const profile = options.modelProfiles?.[model]
+    const window = profile?.context_window ?? config?.window
+    const reserve = profile?.reserve_tokens ?? config?.reserve ?? 0
     const tokens = tokenCounter(options, model)
-    const chars = config?.window === undefined
+    const chars = window === undefined
 
     /** Price a serialized value in the active context unit. */
     const units = (value: unknown) => (chars ? JSON.stringify(value).length : tokens(JSON.stringify(value)))
@@ -31,8 +35,8 @@ export function budget(options: Settings, model: string, header: MessageList, to
 
     /** Sum complete message costs in the current budget unit. */
     const total = (list: MessageList) => list.reduce((sum, m) => sum + cost(m), 0)
-    const max = config?.window ?? options.limits.contextChars
-    const reserved = chars ? 0 : (config?.reserve ?? 0)
+    const max = window ?? options.limits.contextChars
+    const reserved = chars ? 0 : reserve
     const overhead = total(header) + units({ tools, messages: [] }) + 8
     const available = max - reserved - overhead
     check(available > 0, 'Instructions and tools exceed context window', 'LIMIT')

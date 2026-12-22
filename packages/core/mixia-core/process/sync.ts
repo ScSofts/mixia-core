@@ -1,13 +1,15 @@
 import { check, runtimeError, uuid } from '../common.js'
-import type { Delivery, Limits } from '../contracts.js'
+import type { Args, Delivery, Limits } from '../contracts.js'
 import type { Publish } from '../event/stream.js'
 import { failure, recordError, recordResult } from '../runtime/feedback.js'
 import type { createDispatcher } from '../runtime/dispatch.js'
+import type { CompactOptions, CompactResult } from '../schema/context.js'
+import type { BatchContextSyscall } from '../syscall/names.js'
 import type { createTaskCalls } from '../syscall/tasks.js'
 import { terminal, type Registry, type State } from '../task/registry.js'
 import { usage } from '../task/state.js'
 import type { ManagedAgentProcess } from './child.js'
-import type { ChildMessage, ConversationDelta, PendingCalls } from './protocol.js'
+import type { AuthoritySnapshot, ChildMessage, ConversationDelta, PendingCalls } from './protocol.js'
 
 /** Captures the settled outcome of one manager-executed syscall. */
 export interface SyscallOutcome {
@@ -18,6 +20,27 @@ export interface SyscallOutcome {
 }
 
 const blockingSyscalls = new Set(['wait', 'ability-require'])
+
+/** Abort any active non-parkable tool and return the cleanup promise to await before settling. */
+export function drainActiveSyscall(
+    s: State,
+    active: { promise: Promise<SyscallOutcome>; nonParkable: boolean } | undefined,
+    cancelled: boolean,
+): Promise<unknown> | undefined {
+    if (!active) {
+        return undefined
+    }
+    if (active.nonParkable) {
+        s.operation?.controller.abort()
+        return active.promise.catch(() => undefined)
+    }
+    return cancelled ? active.promise.catch(() => undefined) : undefined
+}
+
+/** Report whether a worker session is blocked from parking by a live non-parkable execution. */
+export function isParkBlocked(s: State, nonParkable?: boolean): boolean {
+    return Boolean(nonParkable) || (s.activeExecutions ?? 0) > 0
+}
 
 /** Report whether a syscall inherently suspends waiting on external or child events. */
 export function isBlockingSyscall(name: string) {
@@ -202,6 +225,37 @@ export function replyTurnEnd(
     }
 }
 
+/** Send a turn_ready admission frame carrying fresh rounds, authority and mailbox deliveries. */
+export function sendTurnReady(
+    proc: ManagedAgentProcess,
+    assignment: string,
+    turn: string,
+    rounds: number,
+    authority: AuthoritySnapshot,
+    mailbox: Delivery[],
+) {
+    proc.send({ type: 'turn_ready', assignment, turn, rounds, authority, mailbox })
+}
+
+/** Send a settled syscall result frame back to the child process with fresh authority. */
+export function sendSyscallResult(
+    proc: ManagedAgentProcess,
+    assignment: string,
+    req: string,
+    outcome: SyscallOutcome,
+    authority: AuthoritySnapshot,
+) {
+    proc.send({
+        type: 'syscall_result',
+        assignment,
+        req,
+        ok: outcome.ok,
+        ...(outcome.ok ? { result: outcome.result } : { error: outcome.error }),
+        grants: outcome.grants,
+        authority,
+    })
+}
+
 /** Send one manager-initiated context operation to the child and await its validated result. */
 export function sendChildContextRequest<T>(
     waiters: Map<string, PendingCompact>,
@@ -216,4 +270,29 @@ export function sendChildContextRequest<T>(
         })
         sendRequest(req)
     })
+}
+
+/** Build correlated manager-to-child control requests for compaction, context ops and model switches. */
+export function createSessionControls(
+    proc: ManagedAgentProcess,
+    assignment: string,
+    waiters: Map<string, PendingCompact>,
+) {
+    return {
+        /** Request manual context compaction inside the child's live conversation state. */
+        runCompact: (options: CompactOptions) =>
+            sendChildContextRequest<CompactResult>(waiters, (req) =>
+                proc.send({ type: 'compact', assignment, req, options }),
+            ),
+        /** Execute a batch context syscall inside the child's live conversation state. */
+        runContextOp: (name: BatchContextSyscall, args: Record<string, unknown>) =>
+            sendChildContextRequest<unknown>(waiters, (req) =>
+                proc.send({ type: 'context_op', assignment, req, name, args }),
+            ),
+        /** Switch a running child's model or effort, compacting first when the model changes. */
+        runModelSwitch: (model: string, generation: Args, compact: boolean) =>
+            sendChildContextRequest<{ compacted: boolean; compaction?: CompactResult }>(waiters, (req) =>
+                proc.send({ type: 'model_switch', assignment, req, model, generation, compact }),
+            ),
+    }
 }

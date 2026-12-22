@@ -20,6 +20,9 @@
       "path": "packages/packs/mixia-share"
     },
     {
+      "path": "packages/packs/mixia-sandbox"
+    },
+    {
       "path": "packages/providers/mixia-openai"
     },
     {

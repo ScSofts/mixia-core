@@ -1,0 +1,8 @@
+.git
+.mixia
+node_modules
+**/dist
+**/*.tsbuildinfo
+tests
+backup
+*.log

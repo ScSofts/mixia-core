@@ -22,6 +22,7 @@ export function globalSettings(config: Configuration): AbilityPack {
             model: values.model,
             skills: values.skills ?? [],
             generation: values.generation ?? {},
+            ...(values.reasoning_effort !== undefined ? { reasoning_effort: values.reasoning_effort } : {}),
         }
         bounded(JSON.stringify(settings))
         return { file, source, values, settings }
@@ -43,6 +44,9 @@ export function globalSettings(config: Configuration): AbilityPack {
             )
             values.skills = change.skills
         }
+        if (change.reasoning_effort !== undefined) {
+            values.reasoning_effort = change.reasoning_effort
+        }
         if (change.generation) {
             values.generation = { ...settings.generation, ...change.generation }
         }
@@ -50,6 +54,7 @@ export function globalSettings(config: Configuration): AbilityPack {
             model: values.model,
             skills: values.skills ?? [],
             generation: values.generation ?? {},
+            ...(values.reasoning_effort !== undefined ? { reasoning_effort: values.reasoning_effort } : {}),
         }
         bounded(JSON.stringify({ revision: settings.revision, ...updated }))
         check(

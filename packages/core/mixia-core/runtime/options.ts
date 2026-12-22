@@ -1,4 +1,5 @@
 import { contextSchema, type ContextOptions } from '../schema/context.js'
+import { modelProfileSchema, type ModelProfile } from '../schema/model.js'
 import { z } from 'zod'
 import {
     argsSchema,
@@ -14,6 +15,7 @@ import { check } from '../common.js'
 import { defaults } from '../contracts.js'
 import type {
     AgentFactory,
+    ExecutionLifecycleHooks,
     Executor,
     Limits,
     LogSink,
@@ -38,6 +40,7 @@ export interface Options {
     executor?: Executor
     model?: string
     models?: Record<string, Model>
+    modelProfiles?: Record<string, ModelProfile>
     provider?: Model
     kernel?: { instructions?: string; memory?: string; skills?: readonly string[] }
     workspaceModel?: (workspace: string) => string | Promise<string>
@@ -49,6 +52,7 @@ export interface Options {
     historyDirectory?: string
     context?: ContextOptions
     countTokens?: (model: string, text: string) => number
+    execution?: ExecutionLifecycleHooks
     onLog?: LogSink
 }
 
@@ -63,6 +67,13 @@ const processAgentsSchema = z.strictObject({
     settings: z.unknown(),
     deadlineMs: z.int().positive().max(2147483647),
 })
+const executionHooksSchema = z.strictObject({
+    onSlotRelease: callable<NonNullable<ExecutionLifecycleHooks['onSlotRelease']>>().optional(),
+    onTaskStop: callable<NonNullable<ExecutionLifecycleHooks['onTaskStop']>>().optional(),
+    onWorkspaceReplace: callable<NonNullable<ExecutionLifecycleHooks['onWorkspaceReplace']>>().optional(),
+    describeOwner: callable<NonNullable<ExecutionLifecycleHooks['describeOwner']>>().optional(),
+    close: callable<NonNullable<ExecutionLifecycleHooks['close']>>().optional(),
+})
 const runtimeOptions = z.object({
     directory: nonempty,
     processAgents: processAgentsSchema.optional(),
@@ -70,6 +81,7 @@ const runtimeOptions = z.object({
     executor: callable<Executor>().optional(),
     model: nonempty.optional(),
     models: z.record(nonempty, callable<Model>()).optional(),
+    modelProfiles: z.record(nonempty, modelProfileSchema).optional(),
     provider: callable<Model>().optional(),
     kernel: z
         .strictObject({
@@ -86,6 +98,7 @@ const runtimeOptions = z.object({
     historyDirectory: nonempty.optional(),
     context: contextSchema.optional(),
     countTokens: callable<(model: string, text: string) => number>().optional(),
+    execution: executionHooksSchema.optional(),
     onLog: callable<LogSink>().optional(),
     persist: z.boolean().optional(),
 })
@@ -108,8 +121,10 @@ export function createExecutor(options: Settings): Executor {
 
     /** Forward only model-facing fields to the selected provider. */
     return ({ messages, tools, signal, generation, model }) => {
-        const provider = models.get(model) ?? options.provider
+        const profile = options.modelProfiles?.[model]
+        const wireModel = profile?.model ?? model
+        const provider = models.get(model) ?? models.get(wireModel) ?? options.provider
         check(provider, 'Missing provider for ' + model)
-        return provider({ messages, tools, signal, generation, model })
+        return provider({ messages, tools, signal, generation, model: wireModel })
     }
 }

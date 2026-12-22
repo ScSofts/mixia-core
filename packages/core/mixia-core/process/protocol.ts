@@ -2,81 +2,34 @@ import { z } from 'zod'
 import { check } from '../common.js'
 import { LOG_LEVELS } from '../contracts/log.js'
 import { compactOptionsSchema, compactResultSchema, contextSchema } from '../schema/context.js'
-import { deliverySchema, messageListSchema, messageSchema } from '../schema/message/index.js'
+import { deliverySchema } from '../schema/message/index.js'
+import { modelProfileSchema } from '../schema/model.js'
 import { presetSchema, skillSchema } from '../schema/settings.js'
 import { deliverableSchema } from '../schema/task.js'
-import {
-    argsSchema,
-    identifier,
-    nonempty,
-    offsetSchema,
-    stringsSchema,
-    workspaceId,
-} from '../schema/values.js'
+import { argsSchema, nonempty, offsetSchema, stringsSchema } from '../schema/values.js'
 import { BATCH_CONTEXT_SYSCALLS } from '../syscall/names.js'
+import {
+    authoritySchema,
+    conversationDeltaSchema,
+    conversationStateSchema,
+    errorDetailSchema,
+    pendingCallsSchema,
+    roleSchema,
+    taskIdentitySchema,
+    toolSchema,
+    usageSchema,
+    workerInfoSchema,
+} from './protocol-types.js'
 
-const roleSchema = z.enum(['kernel', 'worker'])
-const toolSchema = z.strictObject({ name: nonempty, description: nonempty, parameters: argsSchema })
-const todoSchema = z.strictObject({ text: z.string(), tid: z.string(), done: z.boolean() })
-const workerInfoSchema = z.strictObject({
-    id: identifier,
-    name: identifier,
-    description: nonempty,
-    model: nonempty,
-    skills: stringsSchema,
-    supported_abilities: stringsSchema,
-})
-
-/** Carries live ability permissions, visible tools, todos and pending approvals from manager to agent. */
-export const authoritySchema = z.strictObject({
-    abilities: stringsSchema,
-    ability_tools: toolSchema.array(),
-    todos: todoSchema.array(),
-    pending_permissions: stringsSchema,
-})
-
-/** Transfers incremental conversation records and recall counters from child to manager for journaling. */
-export const conversationDeltaSchema = z.strictObject({
-    messages: messageListSchema,
-    through: offsetSchema,
-    round: offsetSchema,
-    requested: offsetSchema,
-    instructions: z.string().optional(),
-})
-
-/** Seeds or replaces one agent's full conversation state on task assignment or handoff. */
-export const conversationStateSchema = z.strictObject({
-    messages: messageListSchema,
-    pinned: stringsSchema,
-    through: offsetSchema,
-    round: offsetSchema,
-    requested: offsetSchema,
-})
-
-const actionSchema = z.strictObject({
-    type: z.literal('tool_call'),
-    name: nonempty,
-    call_id: z.uuid(),
-    arguments: z.record(z.string(), z.json()),
-})
-
-const pendingCallsSchema = z.strictObject({
-    parent: messageSchema,
-    action: actionSchema,
-    remaining: actionSchema.array(),
-})
-
-const errorDetailSchema = z.strictObject({ code: nonempty, message: z.string() })
-const usageSchema = z.strictObject({ tokens: offsetSchema, cost: z.number().nonnegative().optional() })
-
-const taskIdentitySchema = z.strictObject({
-    tid: z.uuid(),
-    parent_tid: z.uuid().optional(),
-    kernel_tid: z.uuid(),
-    workspace_id: workspaceId,
-    preset: identifier,
-    rounds: offsetSchema,
-})
+/** Re-export shared IPC sub-schemas and types for runtime bridge and child modules. */
+export {
+    authoritySchema,
+    conversationDeltaSchema,
+    conversationStateSchema,
+    type AuthoritySnapshot,
+    type ConversationDelta,
+    type PendingCalls,
+} from './protocol-types.js'
 
 /** Validates all control messages sent from the runtime manager to a kernel or worker child process. */
 export const hostMessageSchema = z.discriminatedUnion('type', [
@@ -86,6 +39,7 @@ export const hostMessageSchema = z.discriminatedUnion('type', [
         settings: z.unknown(),
         context: contextSchema.optional(),
         contextChars: z.int().positive(),
+        modelProfiles: z.record(nonempty, modelProfileSchema).optional(),
         workers: workerInfoSchema.array(),
         available: stringsSchema,
         skills: skillSchema.array(),
@@ -97,7 +51,7 @@ export const hostMessageSchema = z.discriminatedUnion('type', [
         task: taskIdentitySchema,
         model: nonempty,
         generation: argsSchema,
-        preset: presetSchema,
+        preset: presetSchema.extend({ system_prompt: z.string() }),
         tools: toolSchema.array(),
         authority: authoritySchema,
         conversation: conversationStateSchema,
@@ -163,6 +117,14 @@ export const hostMessageSchema = z.discriminatedUnion('type', [
         req: z.uuid(),
         name: z.enum(BATCH_CONTEXT_SYSCALLS),
         args: argsSchema,
+    }),
+    z.strictObject({
+        type: z.literal('model_switch'),
+        assignment: z.uuid(),
+        req: z.uuid(),
+        model: nonempty,
+        generation: argsSchema,
+        compact: z.boolean(),
     }),
     z.strictObject({
         type: z.literal('abilities_update'),
@@ -260,20 +222,11 @@ export type HostMessage = z.infer<typeof hostMessageSchema>
 /** Typed union of child-to-manager IPC messages. */
 export type ChildMessage = z.infer<typeof childMessageSchema>
 
-/** Typed live authority snapshot pushed from manager to child. */
-export type AuthoritySnapshot = z.infer<typeof authoritySchema>
-
-/** Typed incremental conversation sync payload. */
-export type ConversationDelta = z.infer<typeof conversationDeltaSchema>
-
 /** Typed assignment payload replacing a worker's or seeding a kernel's context and permissions. */
 export type AssignMessage = Extract<HostMessage, { type: 'assign' }>
 
 /** Typed static initialization payload delivered once when a child process starts. */
 export type InitMessage = Extract<HostMessage, { type: 'init' }>
-
-/** Typed pending syscall handoff captured when a worker parks. */
-export type PendingCalls = z.infer<typeof pendingCallsSchema>
 
 const maximum = 16 * 1024 * 1024
 

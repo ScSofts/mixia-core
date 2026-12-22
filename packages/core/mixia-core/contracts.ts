@@ -8,3 +8,5 @@ export * from './contracts/tools.js'
 export * from './contracts/model.js'
 /** Expose structured operational logging contracts and redaction helpers. */
 export * from './contracts/log.js'
+/** Expose host-injected execution environment and slot lifecycle contracts. */
+export * from './contracts/execution.js'

@@ -1,5 +1,6 @@
 import { check, runtimeError, uuid } from '../common.js'
 import { redactLogData, redactLogText, type LogLevel } from '../contracts/log.js'
+import { handleAsyncControl } from './channel-ops.js'
 import {
     decode,
     encode,
@@ -86,55 +87,6 @@ export function createChildChannel(
         })
     }
 
-    /** Handle manager-initiated context compaction or batch context recall against live state. */
-    function handleContextRequest(
-        message: Extract<HostMessage, { type: 'compact' | 'context_op' }>,
-        state: AgentState,
-    ) {
-        const active = state.get()
-        if (!active || active.assignment !== message.assignment) {
-            return send({
-                type: 'compact_result',
-                assignment: message.assignment,
-                req: message.req,
-                ok: false,
-                error: { code: 'NOT_FOUND', message: 'Inactive assignment' },
-            })
-        }
-        try {
-            const name = message.type === 'compact' ? 'context-compact' : message.name
-            const args = message.type === 'compact' ? message.options : message.args
-            const outcome = state.runContextOp(name, args)
-            send({
-                type: 'compact_result',
-                assignment: message.assignment,
-                req: message.req,
-                ok: true,
-                result: outcome.result,
-                through: active.conversation.state.through,
-            })
-        } catch (error) {
-            send({
-                type: 'compact_result',
-                assignment: message.assignment,
-                req: message.req,
-                ok: false,
-                error: state.formatFailure(error),
-            })
-        }
-    }
-
-    /** Apply an asynchronous authority push only when it targets the active assignment. */
-    function handleAbilitiesUpdate(
-        message: Extract<HostMessage, { type: 'abilities_update' }>,
-        state?: AgentState,
-    ) {
-        const active = state?.get()
-        if (active && active.assignment === message.assignment) {
-            state!.setAuthority(message.authority)
-        }
-    }
-
     /** Dispatch a validated manager message to live state pushes or the waiting agent loop. */
     function handleControl(message: HostMessage): boolean {
         const state = getState()
@@ -144,12 +96,12 @@ export function createChildChannel(
             return true
         }
         if (message.type === 'abilities_update') {
-            handleAbilitiesUpdate(message, state)
+            handleAsyncControl(message, state, send)
             return true
         }
-        if (message.type === 'compact' || message.type === 'context_op') {
-            check(state, 'Context request before init', 'AGENT_PROTOCOL')
-            handleContextRequest(message, state)
+        if (message.type === 'compact' || message.type === 'context_op' || message.type === 'model_switch') {
+            check(state, 'Control request before init', 'AGENT_PROTOCOL')
+            handleAsyncControl(message, state, send)
             return true
         }
         if (!waiter) {

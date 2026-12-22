@@ -1,4 +1,5 @@
 import type { ProcessInventory } from 'mixia-core'
+import type { QuarantineEntry, SandboxStatusSnapshot } from 'mixia-sandbox'
 import type { CoreLaunchMode } from '../versions/registry.js'
 import type { HeartbeatSnapshot } from './heartbeat.js'
 import type { InterruptedSessionRecord } from './recovery.js'
@@ -23,6 +24,8 @@ export interface DaemonEvent {
         | 'core_version_switched'
         | 'session_interrupted'
         | 'recovery_write_failed'
+        | 'sandbox_quarantined'
+        | 'sandbox_reconciled'
     time: number
     state: SupervisorState
     version?: string
@@ -32,6 +35,8 @@ export interface DaemonEvent {
     delay_ms?: number
     attempt?: number
     session?: InterruptedSessionRecord
+    quarantine?: QuarantineEntry
+    cleaned?: number
 }
 
 /** Operational status snapshot returned by daemon.status. */
@@ -50,6 +55,7 @@ export interface SupervisorStatus {
     circuit_open: boolean
     recoverable_sessions: number
     processes: ProcessInventory | null
+    sandbox: Pick<SandboxStatusSnapshot, 'healthy' | 'active_containers' | 'quarantined_count'>
 }
 
 /** Reports the outcome of a version switch operation, including automatic rollback status. */

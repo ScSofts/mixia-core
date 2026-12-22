@@ -16,7 +16,7 @@ defines the messages exchanged with clients.
 
 ## 14. Project structure
 
-The nine Yarn Classic workspaces are grouped by architectural layer (`packages/core/*`,
+The ten Yarn Classic workspaces are grouped by architectural layer (`packages/core/*`,
 `packages/packs/*`, `packages/providers/*`, `packages/apps/*`) with strict TypeScript
 project references. Each package exposes its public API through `index.ts`.
 
@@ -28,7 +28,8 @@ project references. Each package exposes its public API through `index.ts`.
 | `mixia-config` | `packages/core/mixia-config` | Runtime configuration loading, TOML decoding/validation, worker/skill discovery and the authorized `config.global` pack. |
 | `mixia-fs` | `packages/packs/mixia-fs` | `tools` contains file operations, locks and asset verification. |
 | `mixia-share` | `packages/packs/mixia-share` | `transfer` determines the direction and permissions for cross-workspace transfers. |
-| `mixia-openai` | `packages/providers/mixia-openai` | `provider` converts model requests, validates responses and reports usage. |
+| `mixia-sandbox` | `packages/packs/mixia-sandbox` | Docker-backed Bash, Python and Node.js sandbox execution with direct Unix-socket transport, Linux `rslave` live RO/RW mount switching, portable recreation fallback, quarantine ledger and orphan reconciler. |
+| `mixia-openai` | `packages/providers/mixia-openai` | `openai-responses` and `openai-completions` adapters with `reasoning_effort`, multi-tool-call decoding, transient retry and usage reporting. |
 | `mixia-cli` | `packages/apps/mixia-cli` | Lean headless JSON-RPC 2.0 core stdio server (`mixia-rpc`), process lease and API method wiring. |
 | `mixia-daemon` | `packages/apps/mixia-daemon` | Local management (`init`, `run`, `status`, `restart`, `stop`), `daemon.toml`, bearer auth, core version registry/switcher, process supervision, crash recovery and multi-client HTTP + WebSocket gateway. |
 
@@ -39,10 +40,13 @@ through [core contracts](../packages/core/mixia-core/contracts.ts).
 
 ## 15. Implementation roadmap
 
-**Status on 2026-12-17.** Phases 1–5 passed local checks. Phases 6–7 are implemented
-and exercised with scripted provider responses. Live acceptance is open. Phase 8 is
-partially implemented. The original acceptance criteria below describe what each
-phase must demonstrate.
+**Status on 2026-12-21.** Phases 1–7 and Phase 9 steps 9.0–9.6 (including the
+persistent `mixia-runtime` Docker container, direct Unix-socket transport, Linux
+`rslave` live RO/RW mounts, mandatory Docker sandboxes, multi-model `[models.<id>]`
+routing, `reasoning_effort` and live `model.switch` with compact-before-switch)
+are implemented and verified with both automated tests and live OpenRouter + Docker
+end-to-end runs. Phase 8 (optional model-generated prose summaries) and Phase 9
+steps 9.7–9.8 (Git worktrees and `mixia-host`) remain open.
 
 ### Phase 1 — Foundation
 
@@ -94,22 +98,25 @@ while respecting permissions and locks.
 
 ### Phase 6 — Model integration
 
-Connected the OpenAI Responses and compatible Chat Completions adapters to the
-inference loop. Workers start with selected context, one of the default presets
-(`common`, `config-global`) or a host-defined preset, and selected skills. Scripted
-responses exercised tool selection, review and revision. Live model behavior remains
-unverified.
+Connected `openai-responses` and `openai-completions` adapters to the inference loop
+with `reasoning_effort` support, multi-model `[models.<id>]` routing, per-model
+context windows, live `model.switch` (with automatic compact-before-switch), multi-tool-call
+decoding and bounded transient transport retries. Workers start with selected context,
+one of the default presets (`common`, `config-global`) or a host-defined preset, and
+selected skills. Verified with both scripted unit tests and live OpenRouter multi-model
+kernel + worker sandbox runs.
 
 **Acceptance criterion:** A model-driven kernel spawns a model-driven worker, inspects
 its deliverable, and requests a revision.
 
 ### Phase 7 — Agent server MVP
 
-The CLI now serves a trusted local client over stdin and stdout. Versioned JSON Lines
-messages replace interactive commands and rendered reports. Clients can start multiple
-kernels, inspect tasks and locks, handle requests and cancel work. A pending
-`task.wait` leaves the connection available for permission decisions. The
-[website scenario](#18-mvp-success-definition) still needs a live provider run.
+`mixia-cli` serves trusted local stdio clients over JSON Lines (`mixia-rpc`) and
+`mixia-daemon` exposes authenticated HTTP + WebSocket JSON-RPC 2.0 endpoints. Clients
+can start multiple kernels, inspect tasks, models and locks, switch models/effort live,
+handle permission requests and cancel work while `task.wait` remains pending. The full
+multi-worker browser-verified [website scenario](#18-mvp-success-definition) remains a
+final UI/browser check.
 
 **Acceptance criterion:** A user delegates a real project to a kernel and receives
 validated deliverables through the API.
@@ -136,61 +143,30 @@ and [write scopes](design/access.md#10-file-locking).
 | 9.0 | Align the design around independent environments and daemon supervision. |
 | 9.1 | Reserve filesystem writes atomically. Conflicts leave no changes or partial locks. Preserve explicit task locks. |
 | 9.1a | Local CLI agent processes and a shared worker pool. Verify one-slot delegation, deadlock detection, fair admission, resizing and isolated crashes. |
-| 9.2 | Inject execution contracts into core. Verify authorization, cancellation and cleanup with a fake adapter. |
+| 9.2 | **Done.** Injected typed execution lifecycle hooks (`ExecutionLifecycleHooks`, `ContainerOwnerKey`, non-parkable execution guards and workspace-replace invalidation) into `mixia-core`, verified with fake adapters. |
 | 9.3 | **Done.** Extracted `mixia-rpc` with capability negotiation (`rpc.hello`), bounded bidirectional calls, deadlines, `rpc.cancel`, backpressure and backwards compatibility for existing clients. |
 | 9.4 | **Done.** Built `mixia-daemon` with home initialization (`init`), supervision, heartbeats, backoff/circuit breaker, reconcilers, interrupted-session recovery without side-effect replay, version registry/switching with rollback, transport environment filtering and authenticated multi-client HTTP + WebSocket gateway. |
-| 9.5 | Add `mixia-sandbox` with Bash. Verify read-only defaults, writable scopes, mount replacement and descendant termination. |
-| 9.6 | Add Python and Node.js with independent resource and network policies. Verify incompatible tasks cannot share containers. |
+| 9.5 | **Done.** Added `mixia-sandbox` with Bash, read-only workspace defaults, protected `WORKSPACE.md` / `workspace-config.toml`, atomic `lock_scopes`, kernel read-only sandboxes, direct Docker Unix-socket transport, Linux `rslave` live RO/RW mounts, containerized `mixia-runtime`, merge invalidation, descendant termination, quarantine and orphan reconciliation. |
+| 9.6 | **Done.** Added Python (`sandbox.python`) and Node.js (`sandbox.node`) alongside Bash with independent image, resource and network policies and strict compatibility fingerprinting preventing incompatible container sharing. |
 | 9.7 | Introduce Git worktrees. Preserve uncommitted changes, lineage, protected files and merge conflict semantics. |
 | 9.8 | Broker host operations through `mixia-host` with explicit grants, cancellation and audit records. |
 
 ## 16. Verification plan
 
-### Message and history integration
+### Results recorded on 2026-12-21
 
-All seven packages passed type checking and the build. ESLint reported zero
-warnings and Prettier passed. Nine unit tests covered the original runtime
-scenarios plus message grouping, generic pagination, bounded recall, compaction,
-recovery and revoked access. Additional checks exercised both provider adapters
-with mock responses, rejected the obsolete compression setting, loaded a legacy
-checkpoint and deleted a session through an authorized cleaner.
+All 10 workspaces pass `yarn typecheck`, `yarn build`, `yarn lint` (zero warnings),
+`yarn format:check` and the full automated test suite (`yarn test`: 80 passing tests,
+plus the opt-in live Docker smoke test under `MIXIA_DOCKER_TESTS=1`).
 
-Live model quality, token estimates and latency on long sessions still need
-measurement. Media blocks currently represent references only.
-
-### Results recorded on 2026-12-17
-
-`yarn typecheck` and `yarn build` passed across all six packages. Ad hoc checks
-used scripted tasks and mocked provider responses.
-
-| Area | Observed result |
+| Area | Verified coverage |
 |---|---|
-| JSON Lines v1 | All 22 methods ran. Invalid requests were rejected. A pending wait allowed approval and cancellation, and a saved session resumed. |
-| CLI and configuration | Missing `config.toml` produced the initialization hint. Invalid flags, unknown settings and incorrect TOML types were rejected. Fresh installs retained `common` and `config-global`. |
-| Global settings | The runtime denied `common` access. With explicit grants, `config-global` saved a model change that loaded on restart. Attempts to change the endpoint or reuse a stale revision failed. |
-| Extension contracts | Invalid tool arguments failed before execution. A rejected pack left no abilities registered. Host calls rejected a string in place of an approval boolean. |
-| Provider adapters | Both adapters accepted valid mock responses. An invalid message failed before network access and negative token usage was rejected. |
-
-### Results recorded on 2026-12-15
-
-`yarn typecheck` and `yarn build` passed. Local checks ran on Windows with Node.js
-26.13.1 and Yarn 1.22.22. These were ad hoc checks. The first checks predated the unit tests.
-
-| Area | Observed result |
-|---|---|
-| Configuration | Missing settings produced an initialization hint without creating files. Repeating initialization preserved edits. Worker instructions, skill selection, kernel memory isolation and workspace model overrides passed local checks. |
-| Scheduling and cancellation | Nested tasks completed with one inference slot. Cancelling a three-level tree held the lock until an active tool stopped. |
-| Permissions and privacy | Requests reached an authorized parent or the user. Recursive revocation interrupted an active tool. Siblings retained separate grants and workers received no private kernel prompt. |
-| Shared storage | Two kernels writing the same document revision produced one success and one conflict. Traversal, a Windows junction escape and writes to locked paths were rejected. |
-| Forks and merges | Independent edits merged. Repeated merges used the saved baseline. Conflicting edits and directory deletion against a new child file surfaced for review. |
-| File limits and transfers | A 201-line read continued after line 200. A 2,049-byte write failed. A split emoji resumed intact. A 1 MiB binary survived transfer and recovery. |
-| Local API and recovery | A scripted client handled approval during `task.wait`, cancellation and recovery. Live and archived JSON reports matched. Private prompts and raw failure text stayed out of the stream. |
-
-The scripted website run used one programmer worker. The kernel obtained transfer
-approval, inspected a draft, requested a correction on the same `tid`, read the revised
-HTML, accepted it and updated `WORKSPACE.md`. No OpenAI key was available. The run
-did not exercise live model decisions, separate design and implementation workers
-or browser rendering.
+| Core runtime & syscalls | Task ownership, recursive delegation, permission escalation/revocation, deadlock detection, batch syscalls, `WORKSPACE.md` revision mutex, atomic path locks, workspace fork/merge, and session checkpoint/resume |
+| Context, views & compaction | Deterministic compaction, per-model `context_window` / `reserve_tokens`, bounded `view-*` pagination/search/regex over lazy file-backed views, persisted `<tid>.views.jsonl`, and `context-*` recall with revocation checks |
+| Multi-model & reasoning effort | `openai-responses` (`reasoning: { effort }`) and `openai-completions` (`reasoning_effort`), `[models.<id>]` provider inheritance & secret isolation, live `model.switch` with compact-before-switch across child processes, and runtime default switching |
+| Process pool & daemon | Dedicated kernel processes, reusable worker pool with context/ability replacement and cooperative parking, `mixia-rpc` bidirectional transport, HTTP/WebSocket bearer + WS ticket auth, version registry/rollback, crash recovery without side-effect replay, and redacted category logging |
+| Docker sandbox (`mixia-sandbox`) | Mandatory hardened Docker containers (`--read-only`, `--cap-drop=ALL`, `--network=none`), direct Unix-socket transport, Linux `rslave` live RO ↔ RW switching (~62.7 ms end-to-end; ~1.7 ms mount toggle), stray-descendant/EBUSY fallback, quarantine, and startup reconciliation |
+| Live Docker + OpenRouter E2E | Containerized `mixia-runtime` executed live multi-turn kernel + `common` worker runs against OpenRouter (`~deepseek/deepseek-pro-latest` + `~deepseek/deepseek-flash-latest` with `reasoning_effort`), mid-run `model.switch` with pre-switch compaction, sandbox Python verification, workspace artifact validation, and `WORKSPACE.md` update |
 
 ### Scenario checklist
 
@@ -204,13 +180,14 @@ acceptance criteria. Run the focused unit tests with `yarn test` after implement
 | Parent permission is revoked | Dependent descendant grants become invalid |
 | Worker modifies `WORKSPACE.md` | Runtime rejects the operation |
 | Two kernels update the same revision | One succeeds and the other receives a conflict |
-| Worker reads 201 lines | Response stops at the first applicable limit |
-| Worker writes 2,049 bytes | Runtime rejects the write |
+| Worker reads a large file (>300 lines or >8,192 bytes) | Returns a bounded preview with `truncated: true`, `next`, and a file-backed `call_id` for `view-*` |
+| Worker writes an oversized text payload (>8,192 bytes or >300 lines) | Runtime rejects the write without silent truncation |
 | Worker copies a large binary file | Native copy succeeds with appropriate permissions |
 | Host modifies a locked global file | Receive `LOCKED`, wait or cancel the owner, then retry |
 | A move conflicts at its second path | Neither tree changes and no partial reservation remains |
 | A task writes under its own directory lock | Operation finishes while the task retains its lock |
-| A sandbox execution is cancelled (planned) | Stop descendants and revoke mounts before releasing scopes |
+| A sandbox execution is cancelled | Stop descendants and revoke mounts (or quarantine) before releasing scopes |
+| Active task switches to a smaller-window model | Compacts history against the target model's context window before applying the switch; rejects with `LIMIT` if mandatory context cannot fit |
 | Parent kills a nested task | Descendants terminate and locks are released |
 | Worker submits incomplete work | Parent requests revision using the same `tid` |
 | Workspace is forked | Files are copied without active tasks |
@@ -291,8 +268,8 @@ Any graphical views belong in a separate client.
 
 ### 4. Continue phase 9
 
-The design and filesystem steps (9.0–9.1) cover trusted tools and host mutations.
-Next implement execution contracts, RPC and the separate daemon in roadmap order.
-Complete the live MVP baseline before introducing containers. Keep execution scopes
-in issue #2 open until sandbox enforcement passes. Defer dynamic Linux mounts and
-pack hot reload until portable container recreation has been verified.
+Steps 9.0–9.6 (execution contracts, `mixia-rpc`, `mixia-daemon`, `mixia-sandbox`
+with direct Docker socket transport, Linux `rslave` live mount switching and the
+containerized `mixia-runtime` packaging) are complete and benchmarked. Next steps
+are Git worktrees (9.7), the privileged host broker `mixia-host` (9.8), live model
+acceptance of the website MVP, and optional pack hot reload.

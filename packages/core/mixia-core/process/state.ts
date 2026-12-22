@@ -10,7 +10,7 @@ import { systemMessage, userMessage } from '../message/create.js'
 import { toolMessage, type Action } from '../message/model.js'
 import { failure } from '../runtime/feedback.js'
 import type { Settings } from '../runtime/options.js'
-import { compactOptionsSchema, type CompactOptions } from '../schema/context.js'
+import { compactOptionsSchema, type CompactOptions, type CompactResult } from '../schema/context.js'
 import { isContextSyscall } from '../syscall/names.js'
 import type { State } from '../task/state.js'
 import type { AssignMessage, AuthoritySnapshot, ConversationDelta, InitMessage } from './protocol.js'
@@ -19,8 +19,8 @@ import type { AssignMessage, AuthoritySnapshot, ConversationDelta, InitMessage }
 export interface ActiveTaskState {
     readonly assignment: string
     readonly role: 'kernel' | 'worker'
-    readonly model: string
-    readonly generation: AssignMessage['generation']
+    model: string
+    generation: AssignMessage['generation']
     readonly preset: AssignMessage['preset']
     readonly tools: AssignMessage['tools']
     readonly task: AssignMessage['task']
@@ -71,6 +71,7 @@ export function createAgentState(init: InitMessage) {
     const skills = new Map<string, Skill>(init.skills.map((skill) => [skill.id, skill]))
     const settings = {
         context: init.context,
+        modelProfiles: init.modelProfiles,
         limits: { contextChars: init.contextChars },
     } as Settings
     let active: ActiveTaskState | undefined
@@ -165,7 +166,7 @@ export function createAgentState(init: InitMessage) {
     }
 
     /** Assemble instructions, apply compaction using live abilities and return the model request view. */
-    function assemble(request?: CompactOptions) {
+    function assemble(request?: CompactOptions, targetModel?: string) {
         const state = current()
         const viewState = localStateView(state)
         const header = instructions(
@@ -184,11 +185,27 @@ export function createAgentState(init: InitMessage) {
         }
         const view = compact(
             viewState,
-            budget(settings, state.model, header, state.tools),
+            budget(settings, targetModel ?? state.model, header, state.tools),
             init.context,
             request,
         )
         return { header, view }
+    }
+
+    /** Compact against the target model's context window before applying a live model or effort switch. */
+    function switchModel(
+        nextModel: string,
+        nextGeneration: AssignMessage['generation'],
+        shouldCompact: boolean,
+    ) {
+        const state = current()
+        let compaction: CompactResult | undefined
+        if (shouldCompact) {
+            compaction = assemble({}, nextModel).view.result
+        }
+        state.model = nextModel
+        state.generation = structuredClone(nextGeneration)
+        return { compacted: shouldCompact, ...(compaction ? { compaction } : {}) }
     }
 
     /** Build the next inference payload from the child's own conversation and consume transient recalls. */
@@ -253,6 +270,7 @@ export function createAgentState(init: InitMessage) {
         appendToolError,
         buildInference,
         runContextOp,
+        switchModel,
         takeDelta,
         formatFailure,
     }

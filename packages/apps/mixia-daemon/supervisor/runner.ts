@@ -10,6 +10,7 @@ import { reconcileStartedCore } from './lifecycle.js'
 import { spawnCoreProcess, type CoreExitInfo, type ManagedCoreProcess } from './process.js'
 import { runReconcilers, type ReconcileReason, type Reconciler } from './reconcile.js'
 import type { RecoveryStore } from './recovery.js'
+import type { DaemonSandboxController } from './sandbox.js'
 
 /** Create and immediately start a heartbeat monitor attached to one verified core process. */
 export function startCoreHeartbeat(params: {
@@ -41,6 +42,7 @@ export interface LaunchParams {
     baseEnv?: NodeJS.ProcessEnv
     kernelEntry?: URL
     workerEntry?: URL
+    sandbox?: DaemonSandboxController
     logger?: DaemonLogger
     reconcilers: readonly Reconciler[]
     recovery: RecoveryStore
@@ -66,6 +68,7 @@ function openTarget(params: LaunchParams): Promise<ManagedCoreProcess> {
             workspace: params.config.workspace,
             kernelEntry: params.kernelEntry,
             workerEntry: params.workerEntry,
+            sandbox: params.sandbox,
             onLog: params.logger?.write,
             onNotification: params.onNotification,
         })

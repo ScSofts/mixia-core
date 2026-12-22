@@ -6,6 +6,7 @@ import { validate, decode } from '../settings/toml.js'
 import { text, valid } from './files.js'
 import { loadAgents } from './agents.js'
 import { loadWorkspaces } from './workspaces.js'
+import { mergeGeneration, resolveModels } from './models.js'
 
 /**
  * Resolve global settings and configured resources from the selected home before startup.
@@ -23,10 +24,17 @@ export async function loadConfiguration(directory: string) {
     const model = config.model ?? hostDefaults.model
     const persist = config.persist ?? hostDefaults.persist
     const provider = config.provider ?? providerSchema.parse(hostDefaults.provider)
-    if (provider.api_key && process.platform !== 'win32') {
+    const generation = mergeGeneration(config.generation, config.reasoning_effort)
+    const { models, providerBundle, hasApiKey } = resolveModels(
+        model,
+        provider,
+        generation,
+        config.models,
+        config.context,
+    )
+    if (hasApiKey && process.platform !== 'win32') {
         valid((info.mode & 0o077) === 0, 'Restrict ' + file + ' to its owner (chmod 600)')
     }
-    const generation = config.generation ?? {}
 
     const paths = {
         root,
@@ -44,8 +52,10 @@ export async function loadConfiguration(directory: string) {
         paths,
         workspace,
         model,
+        models,
         persist,
         provider,
+        providerBundle,
         generation,
         context: config.context,
         limits: config.limits ?? {},

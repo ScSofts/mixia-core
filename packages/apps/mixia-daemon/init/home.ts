@@ -52,22 +52,24 @@ async function installFile(from: string, to: string) {
 }
 
 /** Require a real directory before installing any files beneath it. */
-async function ensureDirectory(to: string) {
+async function ensureDirectory(to: string, mode = 0o700) {
     const existing = await inspectPath(to)
     checkRpc(!existing || existing.isDirectory(), 'Expected directory ' + to, 'CONFIG')
     if (!existing) {
-        await mkdir(to, { mode: 0o700 })
+        await mkdir(to, { mode })
     }
 }
 
 /** Copy editable instructions, skills and abilities without replacing existing user content. */
-async function installDirectory(from: string, to: string) {
-    await ensureDirectory(to)
+async function installDirectory(from: string, to: string, mode = 0o700) {
+    await ensureDirectory(to, mode)
     const names = await readdir(from)
     for (const name of names) {
         const source = join(from, name)
-        const install = (await inspectPath(source))?.isDirectory() ? installDirectory : installFile
-        await install(source, join(to, name))
+        const target = join(to, name)
+        const isDir = (await inspectPath(source))?.isDirectory()
+        const childMode = name === 'global' ? 0o755 : 0o700
+        await (isDir ? installDirectory(source, target, childMode) : installFile(source, target))
     }
 }
 

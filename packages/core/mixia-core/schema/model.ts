@@ -2,6 +2,63 @@ import { messageListSchema } from './message/index.js'
 import { z } from 'zod'
 import { nonempty, stringsSchema, argsSchema, offsetSchema } from './values.js'
 import { deliverableSchema } from './task.js'
+import { compactResultSchema } from './context.js'
+
+/** Authoritative list of supported model reasoning effort levels. */
+export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
+
+/** Supported reasoning effort level forwarded to compatible model providers. */
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
+
+/** Validate a supported reasoning effort level. */
+export const reasoningEffortSchema = z.enum(REASONING_EFFORTS)
+
+/**
+ * Public, non-sensitive model profile shared across runtimes, child agents and RPC clients.
+ * Never includes transport credentials (`api_key`), endpoints or pricing details.
+ */
+export const modelProfileSchema = z.strictObject({
+    id: nonempty,
+    model: nonempty,
+    context_window: z.int().positive().optional(),
+    reserve_tokens: z.int().nonnegative().optional(),
+    reasoning_effort: reasoningEffortSchema.optional(),
+    generation: argsSchema.optional(),
+})
+
+/** Non-sensitive model descriptor containing wire model ID, context window and effort defaults. */
+export type ModelProfile = z.infer<typeof modelProfileSchema>
+
+/**
+ * Validate a live model or reasoning effort switch request.
+ * Omit `tid` to change the runtime default for future tasks; provide `tid` to switch an active task.
+ */
+export const modelSwitchOptionsSchema = z
+    .strictObject({
+        tid: z.uuid().optional(),
+        model: nonempty.optional(),
+        reasoning_effort: reasoningEffortSchema.optional(),
+    })
+    .refine(
+        (value) => value.model !== undefined || value.reasoning_effort !== undefined,
+        'Specify at least one of model or reasoning_effort',
+    )
+
+/** Parameters accepted by live model and reasoning effort switching. */
+export type ModelSwitchOptions = z.infer<typeof modelSwitchOptionsSchema>
+
+/** Report the switched model, active reasoning effort and any pre-switch compaction summary. */
+export const modelSwitchResultSchema = z.strictObject({
+    tid: z.uuid().optional(),
+    previous_model: nonempty,
+    model: nonempty,
+    reasoning_effort: reasoningEffortSchema.optional(),
+    compacted: z.boolean(),
+    compaction: compactResultSchema.optional(),
+})
+
+/** Result returned after switching the runtime default or an active task's model or effort. */
+export type ModelSwitchResult = z.infer<typeof modelSwitchResultSchema>
 
 /** Validate legacy string turns when importing checkpoints. */
 export const turnSchema = z.strictObject({

@@ -10,9 +10,10 @@ workspaces, and asynchronous task scheduling. Clients own interaction and render
 Mixia supplies structured results, permission requests and runtime events over local
 JSON-RPC 2.0 stdio streams.
 
-Network-facing Web APIs, persistent process supervision, and `mixia-core` version
-management belong to the planned **`mixia-daemon`** companion project. Today a
-trusted local client can use the stdio API directly.
+Network-facing HTTP/WebSocket APIs, persistent process supervision, Docker
+sandboxes and `mixia-core` version management live in **`mixia-daemon`** (run locally
+or inside the persistent Linux `mixia-runtime` container). Trusted local clients can
+also connect directly to `mixia-cli` over stdio.
 
 Users interact exclusively with kernel agents. Kernels understand user requirements,
 formulate plans, delegate work, validate deliverables, and maintain project knowledge.
@@ -33,42 +34,42 @@ resource ownership, and workspace isolation independently of the model.
 
 ## 2. System architecture
 
-The local coordinator runs trusted tools and supervises separate Node.js kernel
-and worker processes. See [worker scheduling](worker-and-container-sharing.md).
-The target architecture adds a daemon above the coordinator and execution adapters.
+`mixia-daemon` directly hosts `mixia-core` by default (and also supports external
+`mixia-cli` targets over `mixia-rpc` stdio) to supervise dedicated Node.js kernel
+processes and a reusable worker pool. See [worker scheduling](worker-and-container-sharing.md).
 
 ```text
-Clients
+Clients (HTTP / WebSocket / stdio)
    |
-mixia-daemon  <---- bidirectional stdio RPC ---->  mixia-core
-   |                                               |-- kernels and workers
-   |-- mixia-sandbox                               |-- scheduler and syscalls
-   |     |-- Bash                                  |-- abilities and write locks
-   |     |-- Python                                |-- trusted built-in packs
-   |     +-- Node.js                               +-- model and history services
-   +-- mixia-host (explicitly privileged)
+mixia-daemon  ── hosts directly (or mixia-rpc stdio) ──>  mixia-core
+   |                                                      |-- kernels and workers
+   |-- mixia-sandbox (Docker socket / CLI + rslave)       |-- scheduler and syscalls
+   |     |-- Bash                                         |-- abilities and write locks
+   |     |-- Python                                       |-- trusted built-in packs
+   |     +-- Node.js                                      +-- model and history services
+   +-- mixia-host (planned, explicitly privileged)
 ```
 
 Core owns task identity, authorization, scope reservation and cancellation decisions.
 Typed execution adapters report results and confirm cleanup. The daemon owns
-processes, credentials, mounts, resource limits and lifecycle monitoring. It validates
-privileged requests independently. The [execution design](access.md#76-planned-execution-environments)
-defines which tasks can share resources. Host-native tools require separate grants
-and a trusted broker with argument checks, deadlines and audit records.
+processes, credentials, mounts, resource limits and lifecycle monitoring, validating
+privileged requests independently. The [execution design](access.md#76-execution-environments)
+defines container ownership and scope sharing. Host-native tools require separate
+grants and a trusted broker with argument checks, deadlines and audit records.
 
 ### 2.1 Process model and crash recovery
 
-Keep the existing JSON-RPC 2.0 JSON Lines client interface. A planned `mixia-rpc`
-transport will support negotiated bidirectional calls, concurrent requests,
-out-of-order responses, notifications, deadlines, cancellation, message and queue
-limits, and stream backpressure. Reserve stdout for protocol traffic and send
-diagnostics to stderr. Keep `server.heartbeat` independent of pending calls.
+The JSON-RPC 2.0 JSON Lines interface is backed by `mixia-rpc`, supporting capability
+negotiation (`rpc.hello`), bidirectional calls, concurrent out-of-order responses,
+notifications, deadlines, cancellation, message/queue limits and stream backpressure.
+Stdout is reserved for protocol traffic; diagnostics go to stderr, and `server.heartbeat`
+stays independent of pending calls.
 
-The separate daemon will monitor startup, process exit, broken pipes and missed
-heartbeats. Drain before restart or upgrade, with a deadline for forced shutdown.
-Reconcile external executions and mounts before resuming persisted sessions through
-`session.resume`. Rebuild a fresh task tree, reauthorize access and inspect workspace
-state before retrying. Never replay interrupted side effects automatically.
+`mixia-daemon` monitors startup, process exit, broken pipes and missed heartbeats,
+draining before restart or upgrade with a forced-shutdown deadline. On startup it
+reconciles orphaned sandbox containers and staging mounts before exposing interrupted
+sessions for explicit `session.resume`, rebuilding fresh task trees without replaying
+interrupted side effects.
 
 ## 3. Agents
 
@@ -112,11 +113,10 @@ type WorkerPreset = {
 | `common` | General-purpose worker for coordinating subtasks and mixed assignments |
 | `config-global` | Scoped worker for modifying global agent settings in `config.toml` (`config.global`) |
 
-Mixia supplies only `common` and `config-global` by default. Hosts and users define any
-additional specialized worker presets under `$DATA_DIR/workers/<id>/`. Configured names
-and stable folder IDs resolve to the same worker. The kernel uses the description to
-select a worker. Its model and generation settings control inference. Selecting a preset
-grants no permissions.
+Mixia supplies `common` and `config-global` by default; additional presets live under
+`$DATA_DIR/workers/<id>/`. Configured names and folder IDs resolve to the same worker.
+Its description guides selection, its model/generation control inference, and selecting
+a preset grants no permissions.
 
 ## 4. Task system
 
@@ -220,21 +220,14 @@ govern access independently of ordinary ability packs.
 spawn({
     preset: "common",
     prompt: "Implement the navigation component.",
-    context: [
-        {type: "file", path: "design/navigation.md"}
-    ],
-    abilities: [
-        "fs.read.workspace",
-        "fs.create.workspace",
-        "fs.write.workspace"
-    ]
+    context: [{ type: "file", path: "design/navigation.md" }],
+    abilities: ["fs.read.workspace", "fs.create.workspace", "fs.write.workspace"],
 });
 ```
 
 Validate the preset and delegated abilities, assemble selected context, create an
-independent conversation, register the child, and enqueue it. Return `{tid}` immediately.
-The child always inherits its parent's workspace. The runtime exposes the tools
-authorized by the selected grants.
+independent conversation, register the child and enqueue it, returning `{tid}`
+immediately. The child inherits its parent's workspace and exposes only granted tools.
 
 #### kill
 

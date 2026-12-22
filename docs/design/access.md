@@ -27,6 +27,14 @@ fs
 share
 ├── copy
 └── move
+
+sandbox
+├── exec.{bash,python,node}
+├── write.{bash,python,node}
+└── network.{bash,python,node}
+
+config.global.{read,update}
+history.delete
 ```
 
 Each filesystem operation has `workspace` and `global` scopes. Granting a parent ability
@@ -56,9 +64,9 @@ web, Git, database, browser, image, video, audio, and document operations.
 
 The host injects trusted packs into the core runtime. Filesystem and sharing tools
 use the same storage and lock manager as host requests. General-purpose execution
-will go through an injected adapter after argument validation and ability checks.
-The daemon will independently validate privileged requests and control the physical
-environment. Keep Docker and host APIs outside core. Pack hot reload is deferred.
+routes through injected adapters (`mixia-sandbox`) after argument validation and
+ability checks; the daemon independently enforces policies, mounts and limits while
+keeping Docker and host APIs outside core. Pack hot reload is deferred.
 
 ### 6.3 Inheritance
 
@@ -167,30 +175,48 @@ Keep destination settings and require explicit review of both knowledge revision
 Reserve every changed destination path together before staging. Serialize merges
 with knowledge updates and advance the baseline only on success.
 
-Staging currently replaces the destination directory. Before supporting persistent
-mounts, drain active executions and invalidate mounts across replacement or change
-the merge strategy to preserve mounted directories. A future Git implementation
-must preserve these conflict, review and locking rules.
+Staging replaces the destination directory after invoking the `onWorkspaceReplace`
+execution hook, which drains and invalidates any warm sandbox containers and staging
+mounts bound to that workspace before the swap. A future Git implementation will
+preserve these conflict, review and locking rules.
 
-### 7.6 Planned execution environments
+### 7.6 Execution environments
 
-The daemon will start one environment per occupied worker slot. Consecutive
-commands in the same assignment may reuse it while the workspace, toolchain,
-grants, network policy and writable scopes are unchanged. Recreate it for
-another assignment or policy. Linux mount propagation is a later optimization.
+`mixia-sandbox` is always active in `mixia-daemon` and associates one hardened Docker
+container with each occupied worker slot (`worker:<slot>`) and one strictly
+read-only workspace container with each active kernel (`kernel:<tid>`). On POSIX
+hosts with `/var/run/docker.sock`, `transport = "auto"` uses the direct Docker
+Engine HTTP-over-Unix-socket client (falling back to the `docker` CLI elsewhere).
 
-- Expose only authorized working files, read-only by default. Keep configuration,
-  journals, credentials, repository metadata and runtime state outside the mount.
-  Protect `WORKSPACE.md` from command writes even if the task is a kernel.
-- Require `lock_scopes` as an explicit list of authorized workspace directories.
-  An empty list means read-only execution. Never infer scopes from command text.
-- Reserve all scopes before enabling writable submounts. Return structured lock and
-  permission errors to the caller. Run unprivileged with resource limits and no
-  network unless granted.
-- On cancellation or revocation, stop the execution and its descendants. Escalate
-  to environment destruction if necessary. Confirm termination and revoke writable
-  mounts before releasing locks. Reconcile orphaned processes before accepting
-  overlapping writes after a crash.
+- Expose the active project workspace at `/workspace` (read-only by default) and
+  connect the shared `global` workspace read-only at `/global` by default.
+  Keep configuration, journals, credentials and runtime state outside container
+  mounts. Disallow `"."`, `WORKSPACE.md`, `workspace-config.toml` and `.runtime`
+  in `lock_scopes` so protected files change only outside the sandbox. Any packages
+  installed permanently must live in the local workspace or `global` workspace,
+  never in ephemeral container filesystems.
+- Require `lock_scopes` as an explicit list of existing authorized workspace
+  subdirectories for workers. Kernels are unconditionally restricted to
+  `lock_scopes: []` (read-only workspace, writable bounded `/tmp` and `/scratch`
+  `tmpfs`), even when holding `sandbox.write.*` to delegate to workers.
+- Reserve all scopes atomically via `storage.locks.withWrites` before enabling
+  writable submounts (and `storage.locks.reading` for read-only runs). Run
+  unprivileged (`--read-only`, `--cap-drop=ALL`, `no-new-privileges`, CPU/memory/PID
+  limits) with `--network=none` unless both agent grant and host `allow_network`
+  permit it.
+- **RO ↔ RW scope switching (`mount_mode`):** In `auto` mode on Linux hosts with
+  `CAP_SYS_ADMIN` (including containerized `mixia-runtime`), the sandbox stages a
+  per-owner `shared` bind mount under `$DATA_DIR/.sandbox-mounts/` and mounts
+  `/workspace` into the container with `ReadOnly: true` and `Propagation: "rslave"`.
+  Compatible calls on the same owner/assignment/workspace/toolchain/policy toggle
+  writable scopes in place via host `mount --bind` / `umount` (~1.7–1.8 ms), and
+  `onSlotRelease(..., 'idle')` clears writable scopes while keeping the RO container
+  warm. Non-Linux or unprivileged hosts fall back to portable container recreation.
+- On cancellation, revocation, timeout, `umount` `EBUSY`, or stray background
+  descendants (`docker top > 2`), kill and force-remove the container and unmount
+  its stage before releasing locks. Quarantine uncertain cleanup and reconcile
+  orphaned containers and stale `.sandbox-mounts/` on startup. Invalidate warm
+  containers and stages before `workspace.merge` swaps the destination directory.
 
 ## 8. WORKSPACE.md
 
@@ -225,13 +251,10 @@ its changes. No kernel needs to hold the mutex during model inference.
 
 ### 9.1 Filesystem tools
 
-Use `fs.read`, `fs.list` and `fs.stat` for inspection. `fs.create` creates files or
-directories and `fs.write` edits existing files. `fs.copy`, `fs.move` and `fs.recycle`
-operate within a workspace. Use `fs.lock`, `fs.unlock` and `fs.locks` to manage
-[task reservations](#10-file-locking).
-
-Resolve paths against authorized workspace roots. Prevent traversal, unauthorized
-absolute paths, and escapes through filesystem links.
+Use `fs.read`, `fs.list`, `fs.stat`, `fs.create`, `fs.write`, `fs.copy`, `fs.move`
+and `fs.recycle` within a workspace, and `fs.lock`, `fs.unlock` and `fs.locks` for
+[task reservations](#10-file-locking). All paths resolve against authorized workspace
+roots, rejecting traversal, unauthorized absolute paths and symlink escapes.
 
 ### 9.2 Content limits & tool-result views
 
@@ -308,8 +331,7 @@ callback. Unreserved targets return `DENIED`. Locks remain until the callback se
 Fork and merge exclude active I/O across affected trees, including directory swaps.
 Only explicit task locks publish path events.
 
-Use `fs.lock` to hold a path across calls. It supports cancellable waiting with a
-timeout. Release it with `fs.unlock` or on task submission or termination after
-outstanding work stops. Host mutations respect the same reservations, including in
-`global`. This in-memory coordination covers cooperating callers within a runtime.
-External commands will also require the mount enforcement described in §7.6.
+Use `fs.lock` to hold a path across calls with cancellable timeout waits, releasing
+on `fs.unlock`, submission or termination after active work stops. Host mutations
+honor the same locks (including `global`), while sandboxed commands additionally
+enforce the container mount boundaries in §7.6.

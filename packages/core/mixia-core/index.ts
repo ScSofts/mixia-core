@@ -42,3 +42,5 @@ export { walk } from './workspace/tree.js'
 export * from './message/create.js'
 /** Expose call and result grouping. */
 export * from './message/group.js'
+/** Expose role- and environment-specific runtime system prompt builder. */
+export { buildSystemPrompt, type SystemPromptInput } from './context/prompt.js'

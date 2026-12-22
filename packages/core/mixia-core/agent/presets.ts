@@ -12,7 +12,7 @@ export function presets(model: string): WorkerPreset[] {
             description: 'Coordinate subtasks and handle assignments that span several specialties.',
             model,
             system_prompt:
-                'Complete the assigned objective, verify your work and report unresolved issues to your parent.',
+                'Be methodical, concise, and thorough. Verify changes carefully and report concrete evidence and any remaining issues clearly.',
             skills: [],
             supported_abilities: ['*'],
         },

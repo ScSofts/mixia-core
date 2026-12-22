@@ -1,10 +1,12 @@
 import type { RpcCallOptions } from 'mixia-rpc'
+import type { SandboxReconcileSummary, SandboxStatusSnapshot } from 'mixia-sandbox'
 import type { SupervisorConfig } from '../config/schema.js'
 import type { DaemonLogger } from '../logging/store.js'
 import type { VersionRegistry } from '../versions/registry.js'
 import type { SupervisorObservers, SupervisorStatus, VersionSwitchResult } from './events.js'
 import type { Reconciler } from './reconcile.js'
 import type { RecoveryStore } from './recovery.js'
+import type { DaemonSandboxController } from './sandbox.js'
 
 /** Configures the mixia-daemon direct runtime and process supervisor. */
 export interface SupervisorOptions {
@@ -16,6 +18,7 @@ export interface SupervisorOptions {
     baseEnv?: NodeJS.ProcessEnv
     kernelEntry?: URL
     workerEntry?: URL
+    sandbox?: DaemonSandboxController
     logger?: DaemonLogger
     observers?: SupervisorObservers
 }
@@ -43,6 +46,10 @@ export interface Supervisor {
     ): Promise<T>
     /** Return the current operational status snapshot of the supervisor. */
     status(): SupervisorStatus
+    /** Return the detailed sandbox status snapshot including active and quarantined containers. */
+    sandboxStatus(): SandboxStatusSnapshot
+    /** Trigger immediate Docker orphan container reconciliation and quarantine clearing. */
+    reconcileSandbox(): Promise<SandboxReconcileSummary>
     /** Return the currently running core version ID, if any. */
     runningVersionId(): string | undefined
     /** Return the recent bounded stderr lines captured from the current or last core child. */

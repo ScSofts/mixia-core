@@ -2,6 +2,7 @@ import { createWorkerRegistry, inspect, resolvePath, type Skill, type WorkerPres
 import { decode } from '../settings/toml.js'
 import { workerSchema } from '../settings/schema.js'
 import { text, folders, valid } from './files.js'
+import { mergeGeneration } from './models.js'
 
 /** Resolve kernel instructions, skill files and worker presets for the selected model. */
 export async function loadAgents(
@@ -39,7 +40,7 @@ export async function loadAgents(
                 name,
                 description: worker.description ?? name,
                 model: worker.model ?? model,
-                generation: worker.generation ?? {},
+                generation: mergeGeneration(worker.generation, worker.reasoning_effort),
                 skills: selected(worker.skills ?? []),
                 system_prompt: soul,
                 supported_abilities: worker.supported_abilities ?? ['*'],

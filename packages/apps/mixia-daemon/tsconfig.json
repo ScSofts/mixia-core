@@ -11,6 +11,7 @@
     { "path": "../../core/mixia-config" },
     { "path": "../../core/mixia-core" },
     { "path": "../../core/mixia-rpc" },
+    { "path": "../../packs/mixia-sandbox" },
     { "path": "../mixia-cli" }
   ]
 }

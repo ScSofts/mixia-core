@@ -16,6 +16,10 @@ export async function createDirectory(directory: string) {
     await fs.mkdir(internal, { recursive: true, mode: 0o700 })
     const global = await resolvePath(base, 'global')
     await fs.mkdir(global, { recursive: true })
+    if (process.platform !== 'win32') {
+        // Keep the global workspace root traversable for read-only unprivileged sandbox mounts.
+        await fs.chmod(global, 0o755)
+    }
 
     /** Create a missing workspace document without overwriting an existing file. */
     async function ensureFile(root: string, name: string, content: string) {

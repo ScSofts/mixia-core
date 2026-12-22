@@ -6,16 +6,19 @@
 
 ### 11.1 Context isolation
 
-Each agent owns an independent context window. Assemble a worker's initial context
-in this order:
+Each agent owns an independent context window. The runtime assembles role- and
+environment-specific system instructions separately for kernels and workers—covering
+only agent structure, workspace/global environment, permanent package placement
+(local or `global` workspace, never inside ephemeral containers), and available
+syscalls/tools—while `SOUL.md` owns personality and communication style. Assemble a
+worker's initial context in this order:
 
-1. Runtime instructions.
-2. Worker preset instructions.
+1. Role- and environment-specific runtime system prompt (structure, workspaces, tools).
+2. Worker `SOUL.md` persona and style instructions.
 3. Selected skills.
-4. Task identity and parent information.
-5. Available abilities and syscalls.
-6. Explicitly supplied context.
-7. Assigned task prompt.
+4. Runtime identity, effective abilities, tools, and visible worker catalog.
+5. Explicitly supplied context.
+6. Assigned task prompt.
 
 Never automatically inherit the parent's complete conversation.
 
@@ -42,7 +45,7 @@ and prevent late messages from reviving terminal tasks.
 
 ### 12.1 Scheduling
 
-The CLI isolates kernel and worker decisions in separate Node.js processes.
+The daemon and CLI isolate kernel and worker decisions in separate Node.js processes.
 The [shared worker pool](worker-and-container-sharing.md) rotates across ready
 kernel families. The asynchronous scheduler manages pending tasks, concurrent
 inference, provider limits, worker availability, tool execution, permission requests, lock
@@ -51,8 +54,8 @@ capacity.
 
 Task cancellation propagates via `AbortSignal`. Drain active operations and child
 tasks before releasing task locks. With persistence enabled, private journals and
-checkpoints support `session.resume`. The planned [daemon supervision protocol](agents.md#21-process-model-and-crash-recovery)
-extends cancellation and recovery to external processes.
+checkpoints support `session.resume`. The [daemon supervision protocol](agents.md#21-process-model-and-crash-recovery)
+extends cancellation, sandbox teardown and recovery across managed processes.
 
 ### 12.2 Runtime limits
 
@@ -79,10 +82,20 @@ workspace_forked   workspace_merged   workspace_conflict
 
 ### Model
 
-Each inference request receives messages, available tool definitions, generation
-configuration, and a cancellation signal. The model returns an assistant response
-and structured tool-call intentions. The runtime controls execution, permissions,
-scheduling, and subsequent inference. Isolate provider SDK types inside adapters.
+Each inference request receives the resolved model ID, messages, available tool
+definitions, layered generation configuration (including optional `reasoning_effort`
+from `"none"` through `"xhigh"`), and a cancellation signal. The model returns an
+assistant response and structured tool-call intentions. The runtime controls execution,
+permissions, scheduling, and subsequent inference while isolating provider wire formats
+inside adapters (`openai-responses` sends `reasoning: { effort }`; `openai-completions`
+sends `reasoning_effort`).
+
+Hosts may configure multiple named profiles under `[models.<id>]` with independent
+wire model IDs, provider connections, `context_window` / `reserve_tokens` budgets, and
+`reasoning_effort` defaults. Clients inspect non-sensitive profiles via `model.list`
+and switch either the runtime default or an active running task via `model.switch`,
+which automatically compacts the task's conversation against the target model's context
+window before applying a model change.
 
 ### Skill
 
